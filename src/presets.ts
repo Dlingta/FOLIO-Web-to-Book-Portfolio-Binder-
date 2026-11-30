@@ -1,4 +1,10 @@
 import { BookDocument, PrintOnlyPage, createId } from './types';
+import archPavilionDarkImg from './assets/images/arch_pavilion_dark_1796046043089.jpg';
+import archLightGalleryImg from './assets/images/arch_light_gallery_1796046044627.jpg';
+import archVerticalCourtyardImg from './assets/images/arch_vertical_courtyard_1796046044552.jpg';
+import archStageCinemaImg from './assets/images/arch_stage_cinema_1796046045723.jpg';
+import labTactileDeviceImg from './assets/images/lab_tactile_device_1796046046828.jpg';
+import labKineticInstallationImg from './assets/images/lab_kinetic_installation_1796046049031.jpg';
 
 export const PRESET_DARK_GALLERY: BookDocument = {
   id: 'preset-dark-gallery',
@@ -43,7 +49,7 @@ export const PRESET_DARK_GALLERY: BookDocument = {
     coverImage: {
       id: 'dark-cover-img',
       type: 'image',
-      src: '/src/assets/images/arch_pavilion_dark_1796046043089.jpg',
+      src: archPavilionDarkImg,
       alt: '镜湖黑木亭黄昏实景',
       aspectRatio: 1.778,
       naturalWidth: 1920,
@@ -67,7 +73,7 @@ export const PRESET_DARK_GALLERY: BookDocument = {
       portrait: {
         id: 'dark-about-img',
         type: 'image',
-        src: '/src/assets/images/arch_vertical_courtyard_1796046044552.jpg',
+        src: archVerticalCourtyardImg,
         alt: '玄武岩天井竖向光影研究',
         aspectRatio: 0.75,
         naturalWidth: 1200,
@@ -110,7 +116,7 @@ export const PRESET_DARK_GALLERY: BookDocument = {
           {
             id: 'm-d1-1',
             type: 'image',
-            src: '/src/assets/images/arch_pavilion_dark_1796046043089.jpg',
+            src: archPavilionDarkImg,
             alt: '镜湖黑木亭暮色全景',
             caption: 'Fig 01. 悬挑混凝土屋檐与暮色湖面倒影',
             aspectRatio: 1.778,
@@ -122,7 +128,7 @@ export const PRESET_DARK_GALLERY: BookDocument = {
           {
             id: 'm-d1-2',
             type: 'image',
-            src: '/src/assets/images/arch_vertical_courtyard_1796046044552.jpg',
+            src: archVerticalCourtyardImg,
             alt: '入口玄武岩过渡窄院',
             caption: 'Fig 02. 入口石墙与青铜百叶光影切片',
             aspectRatio: 0.75,
@@ -133,7 +139,7 @@ export const PRESET_DARK_GALLERY: BookDocument = {
           {
             id: 'm-d1-3',
             type: 'image',
-            src: '/src/assets/images/arch_light_gallery_1796046044627.jpg',
+            src: archLightGalleryImg,
             alt: '内部声音档案展厅',
             caption: 'Fig 03. 室内素混凝土静听厅斜射天光',
             aspectRatio: 1.333,
@@ -164,7 +170,7 @@ export const PRESET_DARK_GALLERY: BookDocument = {
           {
             id: 'm-d2-1',
             type: 'image',
-            src: '/src/assets/images/arch_light_gallery_1796046044627.jpg',
+            src: archLightGalleryImg,
             alt: '地下光廊主展厅斜向光束',
             caption: 'Fig 01. 主展厅正午斜射自然天光实景',
             aspectRatio: 1.333,
@@ -176,7 +182,7 @@ export const PRESET_DARK_GALLERY: BookDocument = {
           {
             id: 'm-d2-2',
             type: 'image',
-            src: '/src/assets/images/arch_vertical_courtyard_1796046044552.jpg',
+            src: archVerticalCourtyardImg,
             alt: '下沉天井通风光井',
             caption: 'Fig 02. 下沉庭院青铜格栅与垂直光井',
             aspectRatio: 0.75,
@@ -208,7 +214,7 @@ export const PRESET_DARK_GALLERY: BookDocument = {
             id: 'm-d3-1',
             type: 'video',
             src: 'https://linmo-spatial.example.com/works/monolith-ix#film',
-            posterSrc: '/src/assets/images/arch_stage_cinema_1796046045723.jpg',
+            posterSrc: archStageCinemaImg,
             alt: '第九号仓库悬置光体现场影像定格',
             caption: 'Film Still · 现场延时影像定格（第 3 乐章 2700K 暖光态）',
             aspectRatio: 1.778,
@@ -242,7 +248,7 @@ export const PRESET_DARK_GALLERY: BookDocument = {
           {
             id: 'm-d4-1',
             type: 'image',
-            src: '/src/assets/images/arch_vertical_courtyard_1796046044552.jpg',
+            src: archVerticalCourtyardImg,
             alt: '玄武岩窄院午后斜阳',
             caption: 'Plate A · 14:20 南侧百叶完全开启状态',
             aspectRatio: 0.75,
@@ -254,7 +260,7 @@ export const PRESET_DARK_GALLERY: BookDocument = {
           {
             id: 'm-d4-2',
             type: 'image',
-            src: '/src/assets/images/arch_vertical_courtyard_1796046044552.jpg',
+            src: archVerticalCourtyardImg,
             alt: '玄武岩窄院青苔石阶细部',
             caption: 'Plate B · 雨季漫射光下的石壁与苔藓湿度记录',
             aspectRatio: 0.75,
@@ -325,7 +331,7 @@ export const PRESET_LIGHT_LAB: BookDocument = {
     coverImage: {
       id: 'light-cover-img',
       type: 'image',
-      src: '/src/assets/images/lab_tactile_device_1796046046828.jpg',
+      src: labTactileDeviceImg,
       alt: 'DIAL-01 铝合金磁阻旋钮原型',
       aspectRatio: 1.778,
       naturalWidth: 1920,
@@ -382,7 +388,7 @@ export const PRESET_LIGHT_LAB: BookDocument = {
           {
             id: 'm-l1-1',
             type: 'image',
-            src: '/src/assets/images/lab_tactile_device_1796046046828.jpg',
+            src: labTactileDeviceImg,
             alt: 'DIAL-01 桌面实拍特写',
             caption: 'Prototype v3 · 喷砂铝合金滚花与朱砂红定位点',
             aspectRatio: 1.778,
@@ -395,7 +401,7 @@ export const PRESET_LIGHT_LAB: BookDocument = {
             id: 'm-l1-2',
             type: 'video',
             src: 'https://chenyan-lab.example.com/dial-01#haptic-demo',
-            posterSrc: '/src/assets/images/lab_tactile_device_1796046046828.jpg',
+            posterSrc: labTactileDeviceImg,
             alt: 'DIAL-01 力反馈阻尼切换实测视频',
             caption: 'Interactive Demo · 实时切换棘轮与阻尼模式演示',
             aspectRatio: 1.778,
@@ -428,7 +434,7 @@ export const PRESET_LIGHT_LAB: BookDocument = {
           {
             id: 'm-l2-1',
             type: 'image',
-            src: '/src/assets/images/lab_kinetic_installation_1796046049031.jpg',
+            src: labKineticInstallationImg,
             alt: 'POLYCHROMIA 展厅日光折射实景',
             caption: 'Exhibition View · 午后自然光穿透亚克力棱镜形成的墙面焦散',
             aspectRatio: 1.333,
@@ -441,7 +447,7 @@ export const PRESET_LIGHT_LAB: BookDocument = {
             id: 'm-l2-2',
             type: 'video',
             src: 'https://chenyan-lab.example.com/polychromia#timelapse',
-            posterSrc: '/src/assets/images/lab_kinetic_installation_1796046049031.jpg',
+            posterSrc: labKineticInstallationImg,
             alt: '六小时日光轨迹延时影像',
             caption: 'Timelapse · 10:00–16:00 墙面光谱漂移记录',
             aspectRatio: 1.333,

@@ -224,7 +224,9 @@ export function sanitizeMediaSrc(src?: string): string {
     trimmed.startsWith('https://') ||
     trimmed.startsWith('http://') ||
     trimmed.startsWith('data:image/') ||
-    trimmed.startsWith('/')
+    trimmed.startsWith('/') ||
+    trimmed.startsWith('./') ||
+    trimmed.startsWith('assets/')
   ) {
     return trimmed;
   }
