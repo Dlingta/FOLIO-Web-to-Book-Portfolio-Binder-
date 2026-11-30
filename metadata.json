@@ -1,0 +1,6 @@
+{
+  "name": "FOLIO — 网页作品集装帧工作台",
+  "description": "面向创作者的网页作品集转纸质与矢量 PDF 出版物装帧工作台，忠实保留原站视觉基因并重塑线性阅读秩序。",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
