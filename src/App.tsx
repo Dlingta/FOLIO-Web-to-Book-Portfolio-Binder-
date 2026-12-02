@@ -1,15 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Check,
-  Copy,
-  FileJson,
+  ArrowRight,
+  Globe,
   Grid2x2,
+  Loader2,
   Maximize2,
   Minus,
   Plus,
   Printer,
   Rows3,
-  Upload,
   X,
 } from 'lucide-react';
 import {
@@ -29,7 +28,7 @@ import {
   normalizeIncomingSnapshot,
 } from './types';
 import { createPrintOnlyTemplate, createSampleCapturedBook } from './presets';
-import { buildConsoleCaptureScript } from './captureScript';
+import { DiscoveredSubpage, extractSiteFromUrl } from './urlExtractor';
 import { BookSheetView, buildBookSheets, runPreflightAudit } from './components/BookRenderer';
 import { OutlineSidebar } from './components/OutlineSidebar';
 import { InspectorPanel } from './components/InspectorPanel';
@@ -75,6 +74,7 @@ function loadSavedVersions(): SavedVersion[] {
 
 export default function App() {
   const [doc, setDoc] = useState<BookDocument | null>(() => loadInitialBook());
+  const [discoveredLinks, setDiscoveredLinks] = useState<DiscoveredSubpage[]>([]);
   const [savedVersions, setSavedVersions] = useState<SavedVersion[]>(() => loadSavedVersions());
   const [selected, setSelected] = useState<SelectedNode>({ type: 'cover' });
   const [viewMode, setViewMode] = useState<'continuous' | 'flatplan'>('continuous');
@@ -84,20 +84,20 @@ export default function App() {
 
   const [importModalState, setImportModalState] = useState<{
     open: boolean;
-    tab: 'capture' | 'url' | 'versions';
-  }>({ open: false, tab: 'capture' });
+    tab: 'url' | 'spa-fallback' | 'versions';
+  }>({ open: false, tab: 'url' });
   const [showPrintGuide, setShowPrintGuide] = useState(false);
 
-  // Capture-first onboarding desk state (when no site imported yet)
-  const [deskJson, setDeskJson] = useState('');
+  // Direct URL Start Desk state (when no site imported yet)
+  const [deskUrl, setDeskUrl] = useState('');
+  const [deskLoading, setDeskLoading] = useState(false);
+  const [deskLoadingStep, setDeskLoadingStep] = useState('');
   const [deskError, setDeskError] = useState<string | null>(null);
-  const [copiedDeskScript, setCopiedDeskScript] = useState(false);
-  const deskFileRef = useRef<HTMLInputElement>(null);
+  const [deskSpaWarning, setDeskSpaWarning] = useState(false);
 
   const canvasViewportRef = useRef<HTMLDivElement>(null);
   const sheetRefs = useRef<Record<string, HTMLDivElement | null>>({});
 
-  const captureScript = useMemo(() => buildConsoleCaptureScript(), []);
   const sheets = useMemo(() => (doc ? buildBookSheets(doc) : []), [doc]);
   const preflightIssues = useMemo(() => (doc ? runPreflightAudit(doc) : []), [doc]);
   const activeFormat: PageFormat = doc?.bindingSettings.pageFormat || '16:9';
@@ -124,7 +124,7 @@ export default function App() {
     }
   }, [savedVersions]);
 
-  // Dynamically load original website's captured webfont stylesheets so fonts render verbatim
+  // Dynamically load original website's webfont stylesheets so fonts render verbatim
   useEffect(() => {
     const existingLinks = Array.from(
       document.querySelectorAll('link[data-folio-site-font="true"]')
@@ -189,7 +189,11 @@ export default function App() {
     });
   };
 
-  const handleReplaceWithSnapshot = (snapshot: SiteSnapshot, sourceLabel: string) => {
+  const handleReplaceWithSnapshot = (
+    snapshot: SiteSnapshot,
+    sourceLabel: string,
+    discovered?: DiscoveredSubpage[]
+  ) => {
     setDoc({
       id: createId('book'),
       versionName: `${snapshot.siteTitle} · 原貌装帧`,
@@ -205,17 +209,33 @@ export default function App() {
         pageFormat: activeFormat,
       },
     });
+    setDiscoveredLinks(discovered || []);
     setSelected({ type: 'cover' });
     setViewMode('continuous');
   };
 
-  const handleAppendSnapshot = (incoming: SiteSnapshot) => {
+  const handleAppendSnapshot = (incoming: SiteSnapshot, discovered?: DiscoveredSubpage[]) => {
+    if (discovered && discovered.length > 0) {
+      setDiscoveredLinks((prev) => {
+        const seen = new Set(prev.map((d) => d.url));
+        const merged = [...prev];
+        for (const item of discovered) {
+          if (!seen.has(item.url)) {
+            seen.add(item.url);
+            merged.push(item);
+          }
+        }
+        return merged.slice(0, 14);
+      });
+    }
     setDoc((prev) => {
       if (!prev) {
         return {
           id: createId('book'),
           versionName: `${incoming.siteTitle} · 原貌装帧`,
-          sourceLabel: incoming.url ? `已捕获 · ${incoming.url.replace(/^https?:\/\//, '')}` : '已导入网页快照',
+          sourceLabel: incoming.url
+            ? `原站直出 · ${incoming.url.replace(/^https?:\/\//, '')}`
+            : '已导入网页快照',
           snapshot: incoming,
           coverVisible: true,
           aboutVisible: true,
@@ -229,51 +249,34 @@ export default function App() {
     });
   };
 
-  const handleDeskCopyScript = async () => {
-    try {
-      await navigator.clipboard.writeText(captureScript);
-    } catch {
-      const ta = document.createElement('textarea');
-      ta.value = captureScript;
-      ta.style.position = 'fixed';
-      ta.style.opacity = '0';
-      document.body.appendChild(ta);
-      ta.select();
-      document.execCommand('copy');
-      ta.remove();
-    }
-    setCopiedDeskScript(true);
-    setTimeout(() => setCopiedDeskScript(false), 2500);
-  };
-
-  const handleDeskImport = (rawText: string) => {
-    setDeskError(null);
-    const trimmed = rawText.trim();
-    if (!trimmed) {
-      setDeskError('请先粘贴捕获脚本输出的 JSON，或上传 .json 文件。');
+  const handleDeskUrlSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const target = deskUrl.trim();
+    if (!target) {
+      setDeskError('请输入你的作品集网页链接，例如 https://username.github.io/portfolio');
       return;
     }
+    setDeskError(null);
+    setDeskSpaWarning(false);
+    setDeskLoading(true);
     try {
-      const snap = normalizeIncomingSnapshot(JSON.parse(trimmed));
-      handleReplaceWithSnapshot(
-        snap,
-        snap.url ? `原站直出 · ${snap.url.replace(/^https?:\/\//, '')}` : '已导入原站快照'
-      );
-      setDeskJson('');
+      const result = await extractSiteFromUrl(target, (step) => setDeskLoadingStep(step));
+      if (result.isLikelyClientSpa) {
+        setDeskSpaWarning(true);
+        setDeskError(
+          '已连接到该网址，但检测到网页正文依赖客户端 JS 动态渲染（初始 HTML 无正文）。点击下方可使用动态 SPA 备用抓取。'
+        );
+        return;
+      }
+      const hostLabel = result.snapshot.url.replace(/^https?:\/\//, '');
+      handleReplaceWithSnapshot(result.snapshot, `原站直出 · ${hostLabel}`, result.discoveredLinks);
+      setDeskUrl('');
     } catch (err) {
-      setDeskError(err instanceof Error ? `JSON 解析失败：${err.message}` : 'JSON 格式无效');
+      setDeskError(err instanceof Error ? err.message : '读取网页失败，请确认链接可公开访问。');
+    } finally {
+      setDeskLoading(false);
+      setDeskLoadingStep('');
     }
-  };
-
-  const handleDeskFileUpload = (file?: File) => {
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      const text = typeof reader.result === 'string' ? reader.result : '';
-      setDeskJson(text);
-      handleDeskImport(text);
-    };
-    reader.readAsText(file, 'utf-8');
   };
 
   const updateDoc = (updater: (prev: BookDocument) => BookDocument) => {
@@ -480,7 +483,7 @@ export default function App() {
   return (
     <>
       <div className="no-print h-screen w-screen flex flex-col overflow-hidden bg-[#F2F1EE] text-[#1A1917]">
-        {/* Top Bar: Strictly 3 Zones, Zero Dark/Light Preset Buttons */}
+        {/* Top Bar: Strictly 3 Zones */}
         <header className="h-[54px] shrink-0 px-6 bg-[#FAF9F7] border-b border-[#E2E0DA] flex items-center justify-between gap-8">
           <span
             className="text-[19px] font-semibold tracking-[0.06em] text-[#1A1917] whitespace-nowrap shrink-0"
@@ -492,17 +495,17 @@ export default function App() {
           <nav className="flex items-center gap-7 text-[13px] font-medium text-[#6E6B64]">
             <button
               type="button"
-              onClick={() => setImportModalState({ open: true, tab: 'capture' })}
-              className="py-1 border-b border-transparent hover:text-[#1A1917] transition-colors whitespace-nowrap shrink-0"
-            >
-              捕获与导入网站
-            </button>
-            <button
-              type="button"
               onClick={() => setImportModalState({ open: true, tab: 'url' })}
               className="py-1 border-b border-transparent hover:text-[#1A1917] transition-colors whitespace-nowrap shrink-0"
             >
-              追加子页面
+              输入网页链接
+            </button>
+            <button
+              type="button"
+              onClick={() => setImportModalState({ open: true, tab: 'spa-fallback' })}
+              className="py-1 border-b border-transparent hover:text-[#1A1917] transition-colors whitespace-nowrap shrink-0"
+            >
+              动态页备用导入
             </button>
             <button
               type="button"
@@ -514,10 +517,13 @@ export default function App() {
             {doc && (
               <button
                 type="button"
-                onClick={() => setDoc(null)}
+                onClick={() => {
+                  setDoc(null);
+                  setDiscoveredLinks([]);
+                }}
                 className="py-1 border-b border-transparent hover:text-[#1A1917] transition-colors whitespace-nowrap shrink-0"
               >
-                新建导入台
+                返回链接入口
               </button>
             )}
           </nav>
@@ -535,116 +541,104 @@ export default function App() {
           </div>
         </header>
 
-        {/* Main Workspace: Either Capture-First Onboarding Desk or Full 3-Column Binder */}
+        {/* Main Workspace: Direct URL Input Desk OR Full 3-Column Binder */}
         {!doc ? (
-          <main className="flex-1 overflow-y-auto studio-scroll px-6 py-12 flex items-start justify-center">
-            <div className="w-full max-w-[760px] bg-[#FAF9F7] border border-[#E2E0DA] rounded-lg p-8 md:p-10 space-y-8 book-sheet-thumb-elevation">
-              <div className="space-y-2.5 border-b border-[#E2E0DA] pb-6">
+          <main className="flex-1 overflow-y-auto studio-scroll px-6 py-16 flex items-start justify-center">
+            <div className="w-full max-w-[700px] bg-[#FAF9F7] border border-[#E2E0DA] rounded-lg p-8 md:p-10 space-y-7 book-sheet-thumb-elevation">
+              <div className="space-y-3">
                 <h1
-                  className="text-[28px] font-semibold tracking-tight text-[#1A1917]"
-                  style={{ fontFamily: '"Noto Serif SC", "Cormorant Garamond", serif', textWrap: 'balance' }}
+                  className="text-[30px] font-semibold tracking-tight text-[#1A1917] leading-snug"
+                  style={{
+                    fontFamily: '"Noto Serif SC", "Cormorant Garamond", serif',
+                    textWrap: 'balance',
+                  }}
                 >
-                  直接复制原网页风格，装订为真矢量 PDF 作品集
+                  输入作品集网页链接，原貌装订为矢量 PDF
                 </h1>
-                <p className="text-[13.5px] text-[#5C5952] leading-relaxed max-w-[640px]">
-                  不套用任何深色或浅色模板。FOLIO 会直接复制你原网站的背景色、字色、Web 字体、行高、圆角与分块排版规则，仅针对不适合 PDF 阅读的部分（固定悬浮导航、跨页图片腰斩、竖图孤立、动态视频）做克制微创修复。
+                <p className="text-[13.5px] text-[#5C5952] leading-relaxed">
+                  不套用任何深色或浅色模板。直接读取并复制你原网站的背景色、字色、Web 字体、行高、圆角与分块排版规则，仅针对不适合 PDF 阅读的部分（悬浮导航、跨页腰斩、竖图孤立、视频静帧）做必要微创修复。
                 </p>
               </div>
 
-              {/* Step 1: Copy Capture Script */}
-              <div className="space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-4">
-                  <div>
-                    <div className="text-[13.5px] font-semibold text-[#1A1917]">
-                      01. 复制捕获脚本，在你的作品集网站运行
-                    </div>
-                    <p className="text-[12px] text-[#6E6B64] mt-0.5">
-                      打开你的网站（如 GitHub Pages）→ 按 F12 打开 Console → 粘贴并回车
-                    </p>
+              <form onSubmit={handleDeskUrlSubmit} className="space-y-3.5">
+                <div className="flex flex-col sm:flex-row gap-2.5">
+                  <div className="relative flex-1">
+                    <Globe className="w-4 h-4 text-[#85827A] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="text"
+                      value={deskUrl}
+                      onChange={(e) => {
+                        setDeskUrl(e.target.value);
+                        setDeskError(null);
+                        setDeskSpaWarning(false);
+                      }}
+                      placeholder="https://your-name.github.io/portfolio"
+                      className="w-full pl-10 pr-4 py-3 text-[13.5px] bg-white border border-[#DCDAD3] rounded-md text-[#1A1917] focus:outline-none focus:border-[#1A1917]"
+                    />
                   </div>
                   <button
-                    type="button"
-                    onClick={handleDeskCopyScript}
-                    className="inline-flex items-center gap-2 px-4 py-2 text-[12.5px] font-medium text-white bg-[#1A1917] hover:bg-[#302E2B] rounded-md transition-colors whitespace-nowrap shrink-0"
+                    type="submit"
+                    disabled={deskLoading}
+                    className="inline-flex items-center justify-center gap-2 px-5 py-3 text-[13px] font-medium text-white bg-[#1A1917] hover:bg-[#302E2B] disabled:opacity-55 rounded-md transition-colors whitespace-nowrap shrink-0"
                   >
-                    {copiedDeskScript ? (
+                    {deskLoading ? (
                       <>
-                        <Check className="w-3.5 h-3.5" />
-                        <span>已复制捕获脚本</span>
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                        <span>解析中…</span>
                       </>
                     ) : (
                       <>
-                        <Copy className="w-3.5 h-3.5" />
-                        <span>复制网页捕获脚本</span>
+                        <span>读取网页并装帧</span>
+                        <ArrowRight className="w-4 h-4" />
                       </>
                     )}
                   </button>
                 </div>
-              </div>
 
-              {/* Step 2: Paste JSON or Upload */}
-              <div className="space-y-3 pt-2 border-t border-[#E2E0DA]">
-                <div className="flex items-center justify-between gap-3">
-                  <div className="text-[13.5px] font-semibold text-[#1A1917]">
-                    02. 粘贴生成的快照 JSON，或上传 .json 文件
-                  </div>
-                  <div>
-                    <input
-                      ref={deskFileRef}
-                      type="file"
-                      accept=".json,application/json"
-                      className="hidden"
-                      onChange={(e) => handleDeskFileUpload(e.target.files?.[0])}
-                    />
-                    <button
-                      type="button"
-                      onClick={() => deskFileRef.current?.click()}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-[12px] font-medium text-[#1A1917] bg-white border border-[#DCDAD3] hover:bg-[#F2F1EE] rounded transition-colors whitespace-nowrap"
-                    >
-                      <Upload className="w-3.5 h-3.5" />
-                      <span>上传 .json 文件</span>
-                    </button>
-                  </div>
-                </div>
-
-                <textarea
-                  rows={6}
-                  value={deskJson}
-                  onChange={(e) => {
-                    setDeskJson(e.target.value);
-                    setDeskError(null);
-                  }}
-                  placeholder='在此粘贴原网站捕获脚本复制出来的 SiteSnapshot JSON…'
-                  className="w-full p-3.5 font-mono text-[12px] bg-white border border-[#DCDAD3] rounded-md text-[#1A1917] focus:outline-none focus:border-[#1A1917]"
-                />
-
-                {deskError && (
-                  <div className="text-[12px] text-[#B84A27] bg-[#FDF2EE] border border-[#F2CFC2] px-3 py-2 rounded">
-                    {deskError}
+                {deskLoading && (
+                  <div className="text-[12px] text-[#6E6B64] flex items-center gap-2">
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span>{deskLoadingStep || '正在读取目标网页与样式表…'}</span>
                   </div>
                 )}
 
-                <div className="flex flex-wrap items-center justify-between gap-4 pt-1">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setDoc(createSampleCapturedBook());
-                      setSelected({ type: 'cover' });
-                    }}
-                    className="text-[12px] text-[#6E6B64] hover:text-[#1A1917] underline underline-offset-4 transition-colors"
-                  >
-                    手头暂无快照？载入一份原站抓取演示样本
-                  </button>
+                {deskError && (
+                  <div className="text-[12px] text-[#B84A27] bg-[#FDF2EE] border border-[#F2CFC2] px-3.5 py-2.5 rounded space-y-2">
+                    <div>{deskError}</div>
+                    {deskSpaWarning && (
+                      <button
+                        type="button"
+                        onClick={() => setImportModalState({ open: true, tab: 'spa-fallback' })}
+                        className="inline-flex items-center gap-1 font-semibold underline underline-offset-2 text-[#1A1917]"
+                      >
+                        <span>打开动态 SPA 备用抓取</span>
+                        <ArrowRight className="w-3 h-3" />
+                      </button>
+                    )}
+                  </div>
+                )}
+              </form>
 
+              <div className="pt-5 border-t border-[#E2E0DA] flex flex-wrap items-center justify-between gap-4 text-[12px] text-[#6E6B64]">
+                <div className="flex items-center gap-4">
                   <button
                     type="button"
-                    onClick={() => handleDeskImport(deskJson)}
-                    className="inline-flex items-center gap-2 px-4 py-2 text-[12.5px] font-medium text-white bg-[#1A1917] hover:bg-[#302E2B] rounded-md transition-colors whitespace-nowrap"
+                    onClick={() => setImportModalState({ open: true, tab: 'spa-fallback' })}
+                    className="hover:text-[#1A1917] underline underline-offset-4 transition-colors"
                   >
-                    <FileJson className="w-3.5 h-3.5" />
-                    <span>生成原貌书本草稿</span>
+                    纯前端动态 SPA 页面？使用备用抓取
                   </button>
                 </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDoc(createSampleCapturedBook());
+                    setSelected({ type: 'cover' });
+                  }}
+                  className="hover:text-[#1A1917] underline underline-offset-4 transition-colors"
+                >
+                  先载入一份演示样本查看装帧台
+                </button>
               </div>
             </div>
           </main>
@@ -1004,11 +998,12 @@ export default function App() {
         )}
       </div>
 
-      {/* Import / Capture / Versions Modal */}
+      {/* Direct URL / SPA Fallback / Versions Modal */}
       {importModalState.open && (
         <ImportModal
           initialTab={importModalState.tab}
-          currentDoc={doc || createSampleCapturedBook()}
+          currentDoc={doc}
+          discoveredLinks={discoveredLinks}
           savedVersions={savedVersions}
           onClose={() => setImportModalState((s) => ({ ...s, open: false }))}
           onReplaceWithSnapshot={handleReplaceWithSnapshot}

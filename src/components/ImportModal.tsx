@@ -1,40 +1,49 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
+  ArrowRight,
   Check,
   Code2,
   Copy,
   FileJson,
   FolderPlus,
-  Link2,
+  Globe,
+  Loader2,
+  Plus,
   Save,
   Trash2,
   Upload,
   X,
 } from 'lucide-react';
 import { buildConsoleCaptureScript } from '../captureScript';
+import { DiscoveredSubpage, extractSiteFromUrl } from '../urlExtractor';
 import {
   BookDocument,
   SavedVersion,
   SiteSnapshot,
-  createId,
   normalizeIncomingSnapshot,
 } from '../types';
 
 interface ImportModalProps {
-  initialTab?: 'capture' | 'url' | 'versions';
-  currentDoc: BookDocument;
+  initialTab?: 'url' | 'spa-fallback' | 'versions';
+  currentDoc: BookDocument | null;
+  discoveredLinks: DiscoveredSubpage[];
   savedVersions: SavedVersion[];
   onClose: () => void;
-  onReplaceWithSnapshot: (snapshot: SiteSnapshot, sourceLabel: string) => void;
-  onAppendSnapshot: (snapshot: SiteSnapshot) => void;
+  onReplaceWithSnapshot: (
+    snapshot: SiteSnapshot,
+    sourceLabel: string,
+    discovered?: DiscoveredSubpage[]
+  ) => void;
+  onAppendSnapshot: (snapshot: SiteSnapshot, discovered?: DiscoveredSubpage[]) => void;
   onSaveVersion: (name: string) => void;
   onLoadVersion: (version: SavedVersion) => void;
   onDeleteVersion: (id: string) => void;
 }
 
 export const ImportModal: React.FC<ImportModalProps> = ({
-  initialTab = 'capture',
+  initialTab = 'url',
   currentDoc,
+  discoveredLinks,
   savedVersions,
   onClose,
   onReplaceWithSnapshot,
@@ -43,7 +52,16 @@ export const ImportModal: React.FC<ImportModalProps> = ({
   onLoadVersion,
   onDeleteVersion,
 }) => {
-  const [tab, setTab] = useState<'capture' | 'url' | 'versions'>(initialTab);
+  const [tab, setTab] = useState<'url' | 'spa-fallback' | 'versions'>(initialTab);
+
+  // Direct URL fetch state
+  const [urlInput, setUrlInput] = useState('');
+  const [isLoadingUrl, setIsLoadingUrl] = useState(false);
+  const [loadingStep, setLoadingStep] = useState('');
+  const [appendingUrl, setAppendingUrl] = useState<string | null>(null);
+  const [spaWarning, setSpaWarning] = useState(false);
+
+  // SPA fallback script / JSON state
   const [copiedScript, setCopiedScript] = useState(false);
   const [showScriptCode, setShowScriptCode] = useState(false);
   const [jsonInput, setJsonInput] = useState('');
@@ -51,25 +69,62 @@ export const ImportModal: React.FC<ImportModalProps> = ({
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  // Quick URL / Manual Project append state
-  const [quickUrl, setQuickUrl] = useState('');
-  const [quickTitle, setQuickTitle] = useState('');
-  const [quickYear, setQuickYear] = useState('2026');
-  const [quickSummary, setQuickSummary] = useState('');
-  const [quickImages, setQuickImages] = useState('');
-
   // Version manager state
   const [versionNameInput, setVersionNameInput] = useState(
-    `${currentDoc.snapshot.siteTitle} · 投递版 ${new Date().toLocaleDateString('zh-CN')}`
+    `${currentDoc?.snapshot.siteTitle || '我的作品集'} · 投递版 ${new Date().toLocaleDateString('zh-CN')}`
   );
 
   const captureScript = useMemo(() => buildConsoleCaptureScript(), []);
 
+  const handleFetchUrl = async (mode: 'replace' | 'append', overrideUrl?: string) => {
+    const target = (overrideUrl ?? urlInput).trim();
+    if (!target) {
+      setErrorMsg('请输入你的作品集网页链接（例如 https://username.github.io/portfolio）。');
+      return;
+    }
+
+    setErrorMsg(null);
+    setSuccessMsg(null);
+    setSpaWarning(false);
+    if (overrideUrl) {
+      setAppendingUrl(overrideUrl);
+    } else {
+      setIsLoadingUrl(true);
+    }
+
+    try {
+      const result = await extractSiteFromUrl(target, (step) => setLoadingStep(step));
+      if (result.isLikelyClientSpa) {
+        setSpaWarning(true);
+        setErrorMsg(
+          '已连接到该网址，但检测到页面内容由客户端 JS 动态渲染（初始 HTML 暂无正文与图片）。可切换至「动态 SPA 备用抓取」完整提取渲染后的页面。'
+        );
+        return;
+      }
+
+      const hostLabel = result.snapshot.url.replace(/^https?:\/\//, '');
+      if (mode === 'replace' || !currentDoc) {
+        onReplaceWithSnapshot(result.snapshot, `原站直出 · ${hostLabel}`, result.discoveredLinks);
+        onClose();
+      } else {
+        onAppendSnapshot(result.snapshot, result.discoveredLinks);
+        setSuccessMsg(
+          `已将「${result.snapshot.siteTitle}」（${result.snapshot.projects.length} 个项目）追加至当前书本大纲。`
+        );
+        if (!overrideUrl) setUrlInput('');
+      }
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : '读取网页失败，请检查链接是否可公开访问。');
+    } finally {
+      setIsLoadingUrl(false);
+      setAppendingUrl(null);
+      setLoadingStep('');
+    }
+  };
+
   const handleCopyScript = async () => {
     try {
       await navigator.clipboard.writeText(captureScript);
-      setCopiedScript(true);
-      setTimeout(() => setCopiedScript(false), 2600);
     } catch {
       const ta = document.createElement('textarea');
       ta.value = captureScript;
@@ -79,9 +134,9 @@ export const ImportModal: React.FC<ImportModalProps> = ({
       ta.select();
       document.execCommand('copy');
       ta.remove();
-      setCopiedScript(true);
-      setTimeout(() => setCopiedScript(false), 2600);
     }
+    setCopiedScript(true);
+    setTimeout(() => setCopiedScript(false), 2500);
   };
 
   const parseJsonText = (): SiteSnapshot | null => {
@@ -89,34 +144,32 @@ export const ImportModal: React.FC<ImportModalProps> = ({
     setSuccessMsg(null);
     const trimmed = jsonInput.trim();
     if (!trimmed) {
-      setErrorMsg('请先粘贴捕获脚本生成的 JSON 快照，或上传 .json 文件。');
+      setErrorMsg('请先粘贴快照 JSON，或上传 .json 文件。');
       return null;
     }
     try {
-      const parsed = JSON.parse(trimmed);
-      return normalizeIncomingSnapshot(parsed);
+      return normalizeIncomingSnapshot(JSON.parse(trimmed));
     } catch (err) {
-      setErrorMsg(
-        err instanceof Error
-          ? `JSON 解析失败：${err.message}`
-          : 'JSON 格式有误，请确认已完整复制。'
-      );
+      setErrorMsg(err instanceof Error ? `JSON 解析失败：${err.message}` : 'JSON 格式有误。');
       return null;
     }
   };
 
-  const handleReplace = () => {
+  const handleReplaceJson = () => {
     const snap = parseJsonText();
     if (!snap) return;
-    onReplaceWithSnapshot(snap, snap.url ? `已捕获 · ${snap.url.replace(/^https?:\/\//, '')}` : '已导入网页快照');
+    onReplaceWithSnapshot(
+      snap,
+      snap.url ? `原站直出 · ${snap.url.replace(/^https?:\/\//, '')}` : '已导入网页快照'
+    );
     onClose();
   };
 
-  const handleAppend = () => {
+  const handleAppendJson = () => {
     const snap = parseJsonText();
     if (!snap) return;
     onAppendSnapshot(snap);
-    setSuccessMsg(`已将「${snap.siteTitle}」（${snap.projects.length} 个项目）追加至当前书本大纲。`);
+    setSuccessMsg(`已将「${snap.siteTitle}」（${snap.projects.length} 个项目）追加至当前书本。`);
     setJsonInput('');
   };
 
@@ -132,73 +185,23 @@ export const ImportModal: React.FC<ImportModalProps> = ({
     reader.readAsText(file, 'utf-8');
   };
 
-  const handleQuickAppend = (e: React.FormEvent) => {
-    e.preventDefault();
-    setErrorMsg(null);
-    if (!quickTitle.trim()) {
-      setErrorMsg('请输入作品或子页面标题。');
-      return;
-    }
-    const urls = quickImages
-      .split(/\n+/)
-      .map((u) => u.trim())
-      .filter(Boolean);
-
-    const media = urls.map((src, idx) => ({
-      id: createId('m'),
-      type: 'image' as const,
-      src,
-      alt: `${quickTitle.trim()} 图版 ${idx + 1}`,
-      aspectRatio: 1.5,
-      borderRadius: currentDoc.snapshot.designDNA.borderRadius,
-      isHero: idx === 0,
-    }));
-
-    const syntheticSnapshot: SiteSnapshot = {
-      ...currentDoc.snapshot,
-      capturedAt: new Date().toISOString(),
-      url: quickUrl.trim() || currentDoc.snapshot.url,
-      pageType: 'project',
-      projects: [
-        {
-          id: createId('proj'),
-          chapterId: currentDoc.snapshot.chapters[0]?.id || 'ch-1',
-          title: quickTitle.trim(),
-          year: quickYear.trim() || undefined,
-          tags: [],
-          summary: quickSummary.trim(),
-          paragraphs: [],
-          media,
-          sourceUrl: quickUrl.trim() || undefined,
-          visible: true,
-          layoutMode: 'original-flow',
-        },
-      ],
-    };
-    onAppendSnapshot(syntheticSnapshot);
-    setSuccessMsg(`已将「${quickTitle.trim()}」追加到当前书本。`);
-    setQuickTitle('');
-    setQuickSummary('');
-    setQuickImages('');
-  };
-
   return (
     <div
       className="no-print fixed inset-0 z-50 bg-black/45 backdrop-blur-[2px] flex items-center justify-center p-4"
       onClick={onClose}
     >
       <div
-        className="w-full max-w-[740px] max-h-[88vh] bg-[#FAF9F7] border border-[#DCDAD3] rounded-lg shadow-2xl flex flex-col overflow-hidden"
+        className="w-full max-w-[720px] max-h-[88vh] bg-[#FAF9F7] border border-[#DCDAD3] rounded-lg shadow-2xl flex flex-col overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
         <div className="px-6 py-4 border-b border-[#E2E0DA] flex items-center justify-between bg-white">
           <div>
             <h2 className="text-[15px] font-semibold text-[#1A1917]">
-              网站捕获、多页追加与投递版本
+              输入网页链接、追加子页面与投递版本
             </h2>
             <p className="text-[12px] text-[#6E6B64] mt-0.5">
-              支持 GitHub Pages、Next.js / React SPA、Framer 与静态作品集网站
+              直接解析原网站 HTML 与样式表，100% 沿用原网页色彩、字体与排版规则
             </p>
           </div>
           <button
@@ -216,21 +219,6 @@ export const ImportModal: React.FC<ImportModalProps> = ({
           <button
             type="button"
             onClick={() => {
-              setTab('capture');
-              setErrorMsg(null);
-              setSuccessMsg(null);
-            }}
-            className={`pb-2.5 font-medium border-b-2 transition-colors whitespace-nowrap ${
-              tab === 'capture'
-                ? 'border-[#1A1917] text-[#1A1917]'
-                : 'border-transparent text-[#6E6B64] hover:text-[#1A1917]'
-            }`}
-          >
-            真实网站捕获脚本（推荐）
-          </button>
-          <button
-            type="button"
-            onClick={() => {
               setTab('url');
               setErrorMsg(null);
               setSuccessMsg(null);
@@ -241,7 +229,22 @@ export const ImportModal: React.FC<ImportModalProps> = ({
                 : 'border-transparent text-[#6E6B64] hover:text-[#1A1917]'
             }`}
           >
-            URL 快捷填充与追加
+            直接输入网页链接（推荐）
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setTab('spa-fallback');
+              setErrorMsg(null);
+              setSuccessMsg(null);
+            }}
+            className={`pb-2.5 font-medium border-b-2 transition-colors whitespace-nowrap ${
+              tab === 'spa-fallback'
+                ? 'border-[#1A1917] text-[#1A1917]'
+                : 'border-transparent text-[#6E6B64] hover:text-[#1A1917]'
+            }`}
+          >
+            动态 SPA 备用抓取 / JSON
           </button>
           <button
             type="button"
@@ -262,17 +265,157 @@ export const ImportModal: React.FC<ImportModalProps> = ({
 
         {/* Body */}
         <div className="flex-1 overflow-y-auto studio-scroll p-6 space-y-5">
-          {tab === 'capture' && (
+          {tab === 'url' && (
+            <div className="space-y-5">
+              <div className="p-4 bg-white border border-[#E2E0DA] rounded-md space-y-3.5">
+                <div>
+                  <label className="block text-[12.5px] font-semibold text-[#1A1917] mb-1">
+                    作品集网页链接（URL）
+                  </label>
+                  <p className="text-[11.5px] text-[#6E6B64]">
+                    输入 GitHub Pages、个人域名或任意公开静态/服务端渲染作品集网址，自动提取原站样式与内容。
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <div className="relative flex-1">
+                    <Globe className="w-4 h-4 text-[#85827A] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="url"
+                      value={urlInput}
+                      onChange={(e) => {
+                        setUrlInput(e.target.value);
+                        setErrorMsg(null);
+                        setSpaWarning(false);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && !isLoadingUrl) {
+                          e.preventDefault();
+                          handleFetchUrl(currentDoc ? 'replace' : 'replace');
+                        }
+                      }}
+                      placeholder="https://your-name.github.io/portfolio"
+                      className="w-full pl-9 pr-3 py-2.5 text-[13px] bg-[#FAF9F7] border border-[#DCDAD3] rounded-md text-[#1A1917] focus:outline-none focus:border-[#1A1917]"
+                    />
+                  </div>
+                </div>
+
+                {isLoadingUrl && (
+                  <div className="flex items-center gap-2 text-[12px] text-[#5C5952]">
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span>{loadingStep || '正在连接并解析目标网页…'}</span>
+                  </div>
+                )}
+
+                {errorMsg && (
+                  <div className="text-[12px] text-[#B84A27] bg-[#FDF2EE] border border-[#F2CFC2] px-3 py-2.5 rounded space-y-2">
+                    <div>{errorMsg}</div>
+                    {spaWarning && (
+                      <button
+                        type="button"
+                        onClick={() => setTab('spa-fallback')}
+                        className="inline-flex items-center gap-1 text-[11.5px] font-semibold underline underline-offset-2 text-[#1A1917]"
+                      >
+                        <span>前往「动态 SPA 备用抓取」</span>
+                        <ArrowRight className="w-3 h-3" />
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {successMsg && (
+                  <div className="text-[12px] text-[#286340] bg-[#EEF7F1] border border-[#C6E2D0] px-3 py-2 rounded">
+                    {successMsg}
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+                  {currentDoc && (
+                    <button
+                      type="button"
+                      disabled={isLoadingUrl}
+                      onClick={() => handleFetchUrl('append')}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 text-[12px] font-medium text-[#1A1917] bg-white border border-[#DCDAD3] hover:bg-[#F2F1EE] disabled:opacity-50 rounded transition-colors whitespace-nowrap"
+                    >
+                      <FolderPlus className="w-3.5 h-3.5" />
+                      <span>作为子页追加到当前书本</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={isLoadingUrl}
+                    onClick={() => handleFetchUrl('replace')}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 text-[12px] font-medium text-white bg-[#1A1917] hover:bg-[#2F2E2B] disabled:opacity-50 rounded transition-colors whitespace-nowrap"
+                  >
+                    {isLoadingUrl ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <ArrowRight className="w-3.5 h-3.5" />
+                    )}
+                    <span>读取网页并生成书本</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Discovered sub-pages for 1-click multi-page stitching */}
+              {currentDoc && discoveredLinks.length > 0 && (
+                <div className="space-y-2.5">
+                  <div>
+                    <div className="text-[12.5px] font-semibold text-[#1A1917]">
+                      已从当前网站发现的站内子页面
+                    </div>
+                    <p className="text-[11.5px] text-[#6E6B64] mt-0.5">
+                      点击任意子页面链接即可一键抓取并追加到同一本 PDF 作品集中
+                    </p>
+                  </div>
+                  <div className="divide-y divide-[#E2E0DA] bg-white border border-[#E2E0DA] rounded-md">
+                    {discoveredLinks.map((item) => {
+                      const busy = appendingUrl === item.url;
+                      return (
+                        <div
+                          key={item.url}
+                          className="flex items-center justify-between gap-3 px-3.5 py-2.5"
+                        >
+                          <div className="min-w-0">
+                            <div className="text-[12.5px] font-medium text-[#1A1917] truncate">
+                              {item.label}
+                            </div>
+                            <div className="text-[11px] font-mono text-[#85827A] truncate">
+                              {item.url.replace(/^https?:\/\//, '')}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            disabled={Boolean(appendingUrl) || isLoadingUrl}
+                            onClick={() => handleFetchUrl('append', item.url)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11.5px] font-medium text-[#1A1917] bg-[#F2F1EE] hover:bg-[#E5E2DA] disabled:opacity-50 rounded transition-colors whitespace-nowrap shrink-0"
+                          >
+                            {busy ? (
+                              <Loader2 className="w-3 h-3 animate-spin" />
+                            ) : (
+                              <Plus className="w-3 h-3" />
+                            )}
+                            <span>{busy ? '读取中…' : '追加此页'}</span>
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {tab === 'spa-fallback' && (
             <>
-              {/* Step 1: Copy script */}
               <div className="p-4 bg-white border border-[#E2E0DA] rounded-md space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
                     <div className="text-[13px] font-semibold text-[#1A1917]">
-                      01. 复制网页捕获脚本，在原网站 Console 运行
+                      备用方式：针对纯前端 JS 动态渲染页面（React / Vue / Framer SPA）
                     </div>
                     <p className="text-[11.5px] text-[#6E6B64] mt-1 leading-relaxed">
-                      脚本将自动分段滚动触发懒加载与入场动效、提取原站 Design DNA（底色/字色/强调色/字体/圆角）、过滤悬浮导航，并截取视频定格帧打包为 JSON。
+                      如果直接输入链接时发现目标页面依赖浏览器执行 JS 才渲染正文或包含 Canvas/WebGL，可在目标网页 Console 运行捕获脚本并导入 JSON。
                     </p>
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
@@ -292,23 +435,16 @@ export const ImportModal: React.FC<ImportModalProps> = ({
                       {copiedScript ? (
                         <>
                           <Check className="w-3.5 h-3.5" />
-                          <span>已复制捕获脚本</span>
+                          <span>已复制脚本</span>
                         </>
                       ) : (
                         <>
                           <Copy className="w-3.5 h-3.5" />
-                          <span>复制网页捕获脚本</span>
+                          <span>复制备用脚本</span>
                         </>
                       )}
                     </button>
                   </div>
-                </div>
-
-                <div className="text-[11.5px] text-[#5C5952] bg-[#F6F5F1] px-3 py-2 rounded leading-relaxed">
-                  运行方式：打开你的作品集网站（如 GitHub Pages 网址） → 按{' '}
-                  <span className="font-mono font-medium text-[#1A1917]">F12</span> 打开开发者工具 → 切换至{' '}
-                  <span className="font-mono font-medium text-[#1A1917]">Console</span> 面板 → 粘贴并回车（若浏览器首次提示粘贴安全保护，输入{' '}
-                  <span className="font-mono font-medium text-[#1A1917]">allow pasting</span> 回车即可）。完成后页面右下角会弹出「一键复制 JSON」与「下载 .json 文件」浮层。
                 </div>
 
                 {showScriptCode && (
@@ -318,11 +454,10 @@ export const ImportModal: React.FC<ImportModalProps> = ({
                 )}
               </div>
 
-              {/* Step 2: Paste or upload JSON */}
               <div className="space-y-2.5">
                 <div className="flex items-center justify-between">
                   <div className="text-[13px] font-semibold text-[#1A1917]">
-                    02. 粘贴 SiteSnapshot JSON 或上传 .json 文件
+                    粘贴快照 JSON 或上传 .json 文件
                   </div>
                   <div>
                     <input
@@ -344,13 +479,13 @@ export const ImportModal: React.FC<ImportModalProps> = ({
                 </div>
 
                 <textarea
-                  rows={7}
+                  rows={6}
                   value={jsonInput}
                   onChange={(e) => {
                     setJsonInput(e.target.value);
                     setErrorMsg(null);
                   }}
-                  placeholder='在此粘贴捕获脚本输出的 JSON（例如 { "schemaVersion": "1.0", "siteTitle": "...", "designDNA": { ... }, "projects": [...] } ）'
+                  placeholder='粘贴 SiteSnapshot JSON…'
                   className="w-full p-3 font-mono text-[11.5px] bg-white border border-[#DCDAD3] rounded-md text-[#1A1917] focus:outline-none focus:border-[#1A1917]"
                 />
 
@@ -365,120 +500,28 @@ export const ImportModal: React.FC<ImportModalProps> = ({
                   </div>
                 )}
 
-                <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-                  <span className="text-[11.5px] text-[#6E6B64]">
-                    多页作品集可先抓首页「替换为新书本」，再抓 About 或子项目页「追加到当前书本」。
-                  </span>
-                  <div className="flex items-center gap-2">
+                <div className="flex justify-end gap-2">
+                  {currentDoc && (
                     <button
                       type="button"
-                      onClick={handleAppend}
+                      onClick={handleAppendJson}
                       className="inline-flex items-center gap-1.5 px-3.5 py-2 text-[12px] font-medium text-[#1A1917] bg-white border border-[#DCDAD3] hover:bg-[#F2F1EE] rounded transition-colors whitespace-nowrap"
                     >
                       <FolderPlus className="w-3.5 h-3.5" />
                       <span>追加到当前书本</span>
                     </button>
-                    <button
-                      type="button"
-                      onClick={handleReplace}
-                      className="inline-flex items-center gap-1.5 px-4 py-2 text-[12px] font-medium text-white bg-[#1A1917] hover:bg-[#2F2E2B] rounded transition-colors whitespace-nowrap"
-                    >
-                      <FileJson className="w-3.5 h-3.5" />
-                      <span>替换为新书本</span>
-                    </button>
-                  </div>
+                  )}
+                  <button
+                    type="button"
+                    onClick={handleReplaceJson}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 text-[12px] font-medium text-white bg-[#1A1917] hover:bg-[#2F2E2B] rounded transition-colors whitespace-nowrap"
+                  >
+                    <FileJson className="w-3.5 h-3.5" />
+                    <span>替换为新书本</span>
+                  </button>
                 </div>
               </div>
             </>
-          )}
-
-          {tab === 'url' && (
-            <form onSubmit={handleQuickAppend} className="space-y-4">
-              <div className="text-[12px] text-[#6E6B64] leading-relaxed">
-                若某个子项目尚未跑脚本，可直接通过链接与图版地址快速追加到当前书本，自动继承现有 Design DNA。
-              </div>
-
-              <div className="grid grid-cols-12 gap-3">
-                <div className="col-span-8">
-                  <label className="block text-[11.5px] font-medium text-[#6E6B64] mb-1">
-                    作品 / 子页面标题 *
-                  </label>
-                  <input
-                    className="w-full px-3 py-2 text-[12.5px] bg-white border border-[#DCDAD3] rounded focus:outline-none focus:border-[#1A1917]"
-                    value={quickTitle}
-                    onChange={(e) => setQuickTitle(e.target.value)}
-                    placeholder="例如：滨海风声装置 / Coastal Acoustic Pavilion"
-                  />
-                </div>
-                <div className="col-span-4">
-                  <label className="block text-[11.5px] font-medium text-[#6E6B64] mb-1">年份</label>
-                  <input
-                    className="w-full px-3 py-2 text-[12.5px] bg-white border border-[#DCDAD3] rounded focus:outline-none focus:border-[#1A1917]"
-                    value={quickYear}
-                    onChange={(e) => setQuickYear(e.target.value)}
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-[11.5px] font-medium text-[#6E6B64] mb-1">
-                  原页面 URL（将作为可点击 PDF 回链）
-                </label>
-                <input
-                  className="w-full px-3 py-2 text-[12.5px] bg-white border border-[#DCDAD3] rounded focus:outline-none focus:border-[#1A1917]"
-                  value={quickUrl}
-                  onChange={(e) => setQuickUrl(e.target.value)}
-                  placeholder="https://username.github.io/portfolio/project-a"
-                />
-              </div>
-
-              <div>
-                <label className="block text-[11.5px] font-medium text-[#6E6B64] mb-1">
-                  项目概述
-                </label>
-                <textarea
-                  rows={3}
-                  className="w-full px-3 py-2 text-[12.5px] bg-white border border-[#DCDAD3] rounded focus:outline-none focus:border-[#1A1917]"
-                  value={quickSummary}
-                  onChange={(e) => setQuickSummary(e.target.value)}
-                  placeholder="简述项目背景、材料工艺或交互设计思路…"
-                />
-              </div>
-
-              <div>
-                <label className="block text-[11.5px] font-medium text-[#6E6B64] mb-1">
-                  图版图片 URL（每行一个，首行自动设为项目主图）
-                </label>
-                <textarea
-                  rows={3}
-                  className="w-full px-3 py-2 font-mono text-[11.5px] bg-white border border-[#DCDAD3] rounded focus:outline-none focus:border-[#1A1917]"
-                  value={quickImages}
-                  onChange={(e) => setQuickImages(e.target.value)}
-                  placeholder="https://username.github.io/portfolio/images/01.jpg"
-                />
-              </div>
-
-              {errorMsg && (
-                <div className="text-[12px] text-[#B84A27] bg-[#FDF2EE] border border-[#F2CFC2] px-3 py-2 rounded">
-                  {errorMsg}
-                </div>
-              )}
-              {successMsg && (
-                <div className="text-[12px] text-[#286340] bg-[#EEF7F1] border border-[#C6E2D0] px-3 py-2 rounded">
-                  {successMsg}
-                </div>
-              )}
-
-              <div className="flex justify-end">
-                <button
-                  type="submit"
-                  className="inline-flex items-center gap-1.5 px-4 py-2 text-[12px] font-medium text-white bg-[#1A1917] hover:bg-[#2F2E2B] rounded transition-colors"
-                >
-                  <Link2 className="w-3.5 h-3.5" />
-                  <span>追加到当前书本大纲</span>
-                </button>
-              </div>
-            </form>
           )}
 
           {tab === 'versions' && (
@@ -488,23 +531,24 @@ export const ImportModal: React.FC<ImportModalProps> = ({
                   保存当前装帧状态为独立投递版本
                 </div>
                 <p className="text-[11.5px] text-[#6E6B64]">
-                  针对不同画廊、事务所或岗位隐藏特定项目并加入专属致信后，可保存在浏览器本地随时切换。
+                  针对不同投递对象隐藏特定项目并补充专属致信或简历后，可保存在浏览器本地随时切换。
                 </p>
                 <div className="flex gap-2">
                   <input
                     className="flex-1 px-3 py-2 text-[12.5px] bg-[#FAF9F7] border border-[#DCDAD3] rounded focus:outline-none focus:border-[#1A1917]"
                     value={versionNameInput}
                     onChange={(e) => setVersionNameInput(e.target.value)}
-                    placeholder="输入版本名称，如：2026 策展投递精简版"
+                    placeholder="输入版本名称，如：2026 春季投递精简版"
                   />
                   <button
                     type="button"
+                    disabled={!currentDoc}
                     onClick={() => {
-                      if (!versionNameInput.trim()) return;
+                      if (!versionNameInput.trim() || !currentDoc) return;
                       onSaveVersion(versionNameInput.trim());
                       setSuccessMsg(`已保存投递版本「${versionNameInput.trim()}」。`);
                     }}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 text-[12px] font-medium text-white bg-[#1A1917] hover:bg-[#2F2E2B] rounded transition-colors whitespace-nowrap shrink-0"
+                    className="inline-flex items-center gap-1.5 px-4 py-2 text-[12px] font-medium text-white bg-[#1A1917] hover:bg-[#2F2E2B] disabled:opacity-40 rounded transition-colors whitespace-nowrap shrink-0"
                   >
                     <Save className="w-3.5 h-3.5" />
                     <span>保存版本</span>
@@ -521,7 +565,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
                 <div className="text-[12px] font-semibold text-[#1A1917]">已保存的本地版本</div>
                 {savedVersions.length === 0 ? (
                   <div className="p-6 text-center text-[12px] text-[#85827A] border border-dashed border-[#DCDAD3] rounded">
-                    暂无已保存的投递版本，点击上方「保存版本」即可建立快照。
+                    暂无已保存的投递版本。
                   </div>
                 ) : (
                   savedVersions.map((ver) => (

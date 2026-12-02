@@ -261,11 +261,23 @@ export function sanitizeHref(url?: string): string | undefined {
   return undefined;
 }
 
+const ALLOWED_FONT_HOSTS = new Set([
+  'fonts.googleapis.com',
+  'use.typekit.net',
+  'fonts.bunny.net',
+  'fonts.cdnfonts.com',
+]);
+
 export function sanitizeStylesheetUrl(url?: string): string | undefined {
   if (!url) return undefined;
   const trimmed = url.trim();
-  if (trimmed.startsWith('https://')) {
-    return trimmed;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'https:' && ALLOWED_FONT_HOSTS.has(parsed.hostname.toLowerCase())) {
+      return parsed.href;
+    }
+  } catch {
+    return undefined;
   }
   return undefined;
 }
