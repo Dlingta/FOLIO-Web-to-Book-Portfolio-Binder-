@@ -4,7 +4,36 @@ export type PageFormat = '16:9' | 'A4';
 
 export type ProjectLayoutMode = 'original-flow' | 'hero-bleed' | 'equal-height-grid';
 
-export type PaperOverride = 'original' | 'warm-paper' | 'pure-white' | 'obsidian';
+export type OriginalLayoutHint =
+  | 'split-media-right'
+  | 'split-media-left'
+  | 'stacked'
+  | 'grid';
+
+export interface TypographyRules {
+  headingSizePx: number;
+  headingWeight: string;
+  headingLineHeight: number;
+  headingLetterSpacing: string;
+  bodySizePx: number;
+  bodyWeight: string;
+  bodyLineHeight: number;
+  textAlign: 'left' | 'center';
+}
+
+export interface SectionStyle {
+  bgColor?: string;
+  surfaceColor?: string;
+  textColor?: string;
+  mutedColor?: string;
+  accentColor?: string;
+  borderColor?: string;
+  borderRadius?: number;
+  textAlign?: 'left' | 'center';
+  fontFamily?: string;
+  cardShadow?: string;
+  originalLayoutHint?: OriginalLayoutHint;
+}
 
 export interface DesignDNA {
   bgColor: string;
@@ -15,7 +44,10 @@ export interface DesignDNA {
   borderColor: string;
   fontFamily: string;
   bodyFontFamily: string;
+  fontStylesheets: string[];
   borderRadius: number;
+  cardShadow: string;
+  typography: TypographyRules;
   themeMode: ThemeMode;
 }
 
@@ -30,6 +62,7 @@ export interface MediaItem {
   naturalWidth?: number;
   naturalHeight?: number;
   borderRadius?: number;
+  objectFit?: 'cover' | 'contain';
   timestamp?: string;
   sourceUrl?: string;
   hidden?: boolean;
@@ -51,6 +84,7 @@ export interface ProjectItem {
   sourceUrl?: string;
   visible: boolean;
   layoutMode: ProjectLayoutMode;
+  sectionStyle?: SectionStyle;
 }
 
 export interface Chapter {
@@ -67,6 +101,7 @@ export interface AboutSection {
   paragraphs: string[];
   highlights: Array<{ label: string; value: string }>;
   portrait?: MediaItem;
+  sectionStyle?: SectionStyle;
 }
 
 export interface ColophonSection {
@@ -110,22 +145,22 @@ export interface SiteSnapshot {
   authorName: string;
   authorRole?: string;
   designDNA: DesignDNA;
+  coverStyle?: SectionStyle;
   coverImage?: MediaItem;
   about: AboutSection;
   chapters: Chapter[];
   projects: ProjectItem[];
   colophon: ColophonSection;
+  printAdjustments: string[];
 }
 
 export interface GlobalBindingSettings {
   pageFormat: PageFormat;
-  followOriginalDNA: boolean;
-  inheritRadius: boolean;
-  radiusOverride: number;
-  paperOverride: PaperOverride;
   showRunningHeader: boolean;
   showPageNumbers: boolean;
   forceProjectPageBreak: boolean;
+  pairPortraitImages: boolean;
+  preventMediaSplit: boolean;
 }
 
 export interface BookDocument {
@@ -198,6 +233,15 @@ export const SHEET_FORMATS: Record<PageFormat, SheetDimensions> = {
   },
 };
 
+export const DEFAULT_BINDING_SETTINGS: GlobalBindingSettings = {
+  pageFormat: '16:9',
+  showRunningHeader: true,
+  showPageNumbers: true,
+  forceProjectPageBreak: true,
+  pairPortraitImages: true,
+  preventMediaSplit: true,
+};
+
 export function createId(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
 }
@@ -212,6 +256,15 @@ export function sanitizeHref(url?: string): string | undefined {
     trimmed.startsWith('mailto:') ||
     trimmed.startsWith('/')
   ) {
+    return trimmed;
+  }
+  return undefined;
+}
+
+export function sanitizeStylesheetUrl(url?: string): string | undefined {
+  if (!url) return undefined;
+  const trimmed = url.trim();
+  if (trimmed.startsWith('https://')) {
     return trimmed;
   }
   return undefined;
@@ -233,6 +286,33 @@ export function sanitizeMediaSrc(src?: string): string {
   return '';
 }
 
+function normalizeSectionStyle(raw: unknown): SectionStyle | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const s = raw as Record<string, unknown>;
+  const style: SectionStyle = {};
+  if (typeof s.bgColor === 'string' && s.bgColor) style.bgColor = s.bgColor;
+  if (typeof s.surfaceColor === 'string' && s.surfaceColor) style.surfaceColor = s.surfaceColor;
+  if (typeof s.textColor === 'string' && s.textColor) style.textColor = s.textColor;
+  if (typeof s.mutedColor === 'string' && s.mutedColor) style.mutedColor = s.mutedColor;
+  if (typeof s.accentColor === 'string' && s.accentColor) style.accentColor = s.accentColor;
+  if (typeof s.borderColor === 'string' && s.borderColor) style.borderColor = s.borderColor;
+  if (typeof s.borderRadius === 'number' && Number.isFinite(s.borderRadius)) {
+    style.borderRadius = Math.max(0, Math.min(40, Math.round(s.borderRadius)));
+  }
+  if (s.textAlign === 'left' || s.textAlign === 'center') style.textAlign = s.textAlign;
+  if (typeof s.fontFamily === 'string' && s.fontFamily) style.fontFamily = s.fontFamily;
+  if (typeof s.cardShadow === 'string' && s.cardShadow) style.cardShadow = s.cardShadow;
+  if (
+    s.originalLayoutHint === 'split-media-right' ||
+    s.originalLayoutHint === 'split-media-left' ||
+    s.originalLayoutHint === 'stacked' ||
+    s.originalLayoutHint === 'grid'
+  ) {
+    style.originalLayoutHint = s.originalLayoutHint;
+  }
+  return Object.keys(style).length > 0 ? style : undefined;
+}
+
 export function normalizeIncomingSnapshot(raw: unknown): SiteSnapshot {
   if (!raw || typeof raw !== 'object') {
     throw new Error('JSON 内容不是有效的对象格式，请确认已完整复制捕获脚本输出。');
@@ -244,12 +324,53 @@ export function normalizeIncomingSnapshot(raw: unknown): SiteSnapshot {
     : {}) as Record<string, unknown>;
 
   const themeMode: ThemeMode = dnaRaw.themeMode === 'dark' ? 'dark' : 'light';
-  const defaultBg = themeMode === 'dark' ? '#101012' : '#FAF9F6';
-  const defaultSurface = themeMode === 'dark' ? '#19191D' : '#FFFFFF';
-  const defaultText = themeMode === 'dark' ? '#EFECE6' : '#1B1A18';
-  const defaultMuted = themeMode === 'dark' ? '#9C9A93' : '#6A6760';
+  const defaultBg = themeMode === 'dark' ? '#111111' : '#FFFFFF';
+  const defaultSurface = themeMode === 'dark' ? '#1A1A1A' : '#F8F8F8';
+  const defaultText = themeMode === 'dark' ? '#F2F2F2' : '#161616';
+  const defaultMuted = themeMode === 'dark' ? 'rgba(242,242,242,0.64)' : 'rgba(22,22,22,0.62)';
   const defaultBorder =
-    themeMode === 'dark' ? 'rgba(239,236,230,0.14)' : 'rgba(27,26,24,0.11)';
+    themeMode === 'dark' ? 'rgba(242,242,242,0.14)' : 'rgba(22,22,22,0.12)';
+
+  const typoRaw = (dnaRaw.typography && typeof dnaRaw.typography === 'object'
+    ? dnaRaw.typography
+    : {}) as Record<string, unknown>;
+
+  const typography: TypographyRules = {
+    headingSizePx:
+      typeof typoRaw.headingSizePx === 'number' && typoRaw.headingSizePx >= 18 && typoRaw.headingSizePx <= 96
+        ? typoRaw.headingSizePx
+        : 36,
+    headingWeight:
+      typeof typoRaw.headingWeight === 'string' && typoRaw.headingWeight
+        ? typoRaw.headingWeight
+        : '600',
+    headingLineHeight:
+      typeof typoRaw.headingLineHeight === 'number' && typoRaw.headingLineHeight >= 1 && typoRaw.headingLineHeight <= 2.2
+        ? typoRaw.headingLineHeight
+        : 1.2,
+    headingLetterSpacing:
+      typeof typoRaw.headingLetterSpacing === 'string' && typoRaw.headingLetterSpacing
+        ? typoRaw.headingLetterSpacing
+        : '-0.02em',
+    bodySizePx:
+      typeof typoRaw.bodySizePx === 'number' && typoRaw.bodySizePx >= 11 && typoRaw.bodySizePx <= 24
+        ? typoRaw.bodySizePx
+        : 14,
+    bodyWeight:
+      typeof typoRaw.bodyWeight === 'string' && typoRaw.bodyWeight ? typoRaw.bodyWeight : '400',
+    bodyLineHeight:
+      typeof typoRaw.bodyLineHeight === 'number' && typoRaw.bodyLineHeight >= 1.2 && typoRaw.bodyLineHeight <= 2.4
+        ? typoRaw.bodyLineHeight
+        : 1.75,
+    textAlign: typoRaw.textAlign === 'center' ? 'center' : 'left',
+  };
+
+  const fontStylesheets = Array.isArray(dnaRaw.fontStylesheets)
+    ? dnaRaw.fontStylesheets
+        .map((u) => (typeof u === 'string' ? sanitizeStylesheetUrl(u) : undefined))
+        .filter((u): u is string => Boolean(u))
+        .slice(0, 6)
+    : [];
 
   const designDNA: DesignDNA = {
     bgColor: typeof dnaRaw.bgColor === 'string' && dnaRaw.bgColor ? dnaRaw.bgColor : defaultBg,
@@ -264,9 +385,7 @@ export function normalizeIncomingSnapshot(raw: unknown): SiteSnapshot {
     accentColor:
       typeof dnaRaw.accentColor === 'string' && dnaRaw.accentColor
         ? dnaRaw.accentColor
-        : themeMode === 'dark'
-          ? '#C89B63'
-          : '#C84B2A',
+        : defaultText,
     borderColor:
       typeof dnaRaw.borderColor === 'string' && dnaRaw.borderColor
         ? dnaRaw.borderColor
@@ -274,15 +393,19 @@ export function normalizeIncomingSnapshot(raw: unknown): SiteSnapshot {
     fontFamily:
       typeof dnaRaw.fontFamily === 'string' && dnaRaw.fontFamily
         ? dnaRaw.fontFamily
-        : '"Noto Serif SC", "Cormorant Garamond", serif',
+        : '"Noto Sans SC", "PingFang SC", sans-serif',
     bodyFontFamily:
       typeof dnaRaw.bodyFontFamily === 'string' && dnaRaw.bodyFontFamily
         ? dnaRaw.bodyFontFamily
-        : '"Noto Sans SC", "Plus Jakarta Sans", sans-serif',
+        : '"Noto Sans SC", "PingFang SC", sans-serif',
+    fontStylesheets,
     borderRadius:
       typeof dnaRaw.borderRadius === 'number' && Number.isFinite(dnaRaw.borderRadius)
-        ? Math.max(0, Math.min(32, Math.round(dnaRaw.borderRadius)))
-        : 4,
+        ? Math.max(0, Math.min(40, Math.round(dnaRaw.borderRadius)))
+        : 0,
+    cardShadow:
+      typeof dnaRaw.cardShadow === 'string' && dnaRaw.cardShadow ? dnaRaw.cardShadow : 'none',
+    typography,
     themeMode,
   };
 
@@ -308,7 +431,7 @@ export function normalizeIncomingSnapshot(raw: unknown): SiteSnapshot {
             id: createId('ch-1'),
             titleZh: '精选作品',
             titleEn: 'Selected Works',
-            statement: '从原网站结构自动整理的代表性创作与案例档案。',
+            statement: '直接沿用原网站色彩、字体与排版规则整理的作品章节。',
             visible: true,
           },
         ];
@@ -344,8 +467,9 @@ export function normalizeIncomingSnapshot(raw: unknown): SiteSnapshot {
       naturalHeight: natH,
       borderRadius:
         typeof item.borderRadius === 'number' && Number.isFinite(item.borderRadius)
-          ? Math.max(0, Math.min(32, Math.round(item.borderRadius)))
+          ? Math.max(0, Math.min(40, Math.round(item.borderRadius)))
           : designDNA.borderRadius,
+      objectFit: item.objectFit === 'contain' ? 'contain' : 'cover',
       timestamp: typeof item.timestamp === 'string' ? item.timestamp : undefined,
       sourceUrl: sanitizeHref(typeof item.sourceUrl === 'string' ? item.sourceUrl : undefined),
       hidden: Boolean(item.hidden),
@@ -396,6 +520,7 @@ export function normalizeIncomingSnapshot(raw: unknown): SiteSnapshot {
       sourceUrl: sanitizeHref(typeof proj.sourceUrl === 'string' ? proj.sourceUrl : undefined),
       visible: proj.visible !== false,
       layoutMode,
+      sectionStyle: normalizeSectionStyle(proj.sectionStyle),
     };
   });
 
@@ -406,7 +531,7 @@ export function normalizeIncomingSnapshot(raw: unknown): SiteSnapshot {
     heading:
       typeof aboutRaw.heading === 'string' && aboutRaw.heading.trim()
         ? aboutRaw.heading.trim()
-        : '关于与创作理念',
+        : '关于与理念',
     subheading: typeof aboutRaw.subheading === 'string' ? aboutRaw.subheading.trim() : undefined,
     paragraphs: Array.isArray(aboutRaw.paragraphs)
       ? aboutRaw.paragraphs.filter((p): p is string => typeof p === 'string' && p.trim().length > 0)
@@ -423,6 +548,7 @@ export function normalizeIncomingSnapshot(raw: unknown): SiteSnapshot {
           .slice(0, 6)
       : [],
     portrait: aboutRaw.portrait ? normalizeMedia(aboutRaw.portrait, 0) ?? undefined : undefined,
+    sectionStyle: normalizeSectionStyle(aboutRaw.sectionStyle),
   };
 
   const colophonRaw = (input.colophon && typeof input.colophon === 'object'
@@ -451,10 +577,13 @@ export function normalizeIncomingSnapshot(raw: unknown): SiteSnapshot {
     note:
       typeof colophonRaw.note === 'string' && colophonRaw.note.trim()
         ? colophonRaw.note.trim()
-        : '本出版物由线上作品集原貌装帧生成。扫描二维码可浏览动态影像与交互原件。',
+        : '本出版物完整复制原网站色彩、字体与排版规则生成，仅针对纸面分页与动效静帧做了必要适配。',
   };
 
   const coverImage = input.coverImage ? normalizeMedia(input.coverImage, 0) ?? undefined : undefined;
+  const printAdjustments = Array.isArray(input.printAdjustments)
+    ? input.printAdjustments.filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+    : [];
 
   return {
     schemaVersion: '1.0',
@@ -482,17 +611,28 @@ export function normalizeIncomingSnapshot(raw: unknown): SiteSnapshot {
           : 'Creator',
     authorRole: typeof input.authorRole === 'string' ? input.authorRole.trim() : undefined,
     designDNA,
+    coverStyle: normalizeSectionStyle(input.coverStyle),
     coverImage: coverImage ?? projects[0]?.media[0],
     about,
     chapters,
     projects,
     colophon,
+    printAdjustments,
   };
 }
 
 export function appendSnapshotToBook(current: BookDocument, incoming: SiteSnapshot): BookDocument {
   const nextSnapshot: SiteSnapshot = {
     ...current.snapshot,
+    designDNA: {
+      ...current.snapshot.designDNA,
+      fontStylesheets: Array.from(
+        new Set([
+          ...current.snapshot.designDNA.fontStylesheets,
+          ...incoming.designDNA.fontStylesheets,
+        ])
+      ),
+    },
     chapters: [...current.snapshot.chapters],
     projects: [...current.snapshot.projects],
     about: {
@@ -504,9 +644,11 @@ export function appendSnapshotToBook(current: BookDocument, incoming: SiteSnapsh
       ...current.snapshot.colophon,
       socials: [...current.snapshot.colophon.socials],
     },
+    printAdjustments: Array.from(
+      new Set([...current.snapshot.printAdjustments, ...incoming.printAdjustments])
+    ),
   };
 
-  // Merge About info if incoming snapshot looks like an About page or fills missing About paragraphs
   const looksLikeAbout =
     incoming.pageType === 'about' ||
     (incoming.about.paragraphs.length > 0 && nextSnapshot.about.paragraphs.length === 0);
@@ -515,6 +657,7 @@ export function appendSnapshotToBook(current: BookDocument, incoming: SiteSnapsh
       nextSnapshot.about.heading = incoming.about.heading || nextSnapshot.about.heading;
       nextSnapshot.about.subheading = incoming.about.subheading || nextSnapshot.about.subheading;
       nextSnapshot.about.paragraphs = incoming.about.paragraphs;
+      nextSnapshot.about.sectionStyle = incoming.about.sectionStyle || nextSnapshot.about.sectionStyle;
     } else {
       const existingSet = new Set(nextSnapshot.about.paragraphs);
       for (const para of incoming.about.paragraphs) {
@@ -531,7 +674,6 @@ export function appendSnapshotToBook(current: BookDocument, incoming: SiteSnapsh
     }
   }
 
-  // Merge Colophon contact details if missing
   if (!nextSnapshot.colophon.email && incoming.colophon.email) {
     nextSnapshot.colophon.email = incoming.colophon.email;
   }
@@ -539,7 +681,6 @@ export function appendSnapshotToBook(current: BookDocument, incoming: SiteSnapsh
     nextSnapshot.colophon.website = incoming.colophon.website;
   }
 
-  // Append incoming projects into either matching chapter or a new appended chapter
   if (incoming.projects.length > 0) {
     let targetChapterId = nextSnapshot.chapters[nextSnapshot.chapters.length - 1]?.id;
     if (!targetChapterId) {
@@ -562,10 +703,25 @@ export function appendSnapshotToBook(current: BookDocument, incoming: SiteSnapsh
     for (const p of incoming.projects) {
       const key = `${p.title.toLowerCase()}::${p.sourceUrl || ''}`;
       if (existingTitles.has(key)) continue;
+      // Preserve incoming page's own sectionStyle if it differs from the base book ground
+      const inheritedStyle: SectionStyle = {
+        bgColor: p.sectionStyle?.bgColor || incoming.designDNA.bgColor,
+        surfaceColor: p.sectionStyle?.surfaceColor || incoming.designDNA.surfaceColor,
+        textColor: p.sectionStyle?.textColor || incoming.designDNA.textColor,
+        mutedColor: p.sectionStyle?.mutedColor || incoming.designDNA.mutedColor,
+        accentColor: p.sectionStyle?.accentColor || incoming.designDNA.accentColor,
+        borderColor: p.sectionStyle?.borderColor || incoming.designDNA.borderColor,
+        borderRadius: p.sectionStyle?.borderRadius ?? incoming.designDNA.borderRadius,
+        textAlign: p.sectionStyle?.textAlign || incoming.designDNA.typography.textAlign,
+        fontFamily: p.sectionStyle?.fontFamily || incoming.designDNA.fontFamily,
+        cardShadow: p.sectionStyle?.cardShadow || incoming.designDNA.cardShadow,
+        originalLayoutHint: p.sectionStyle?.originalLayoutHint,
+      };
       newProjects.push({
         ...p,
         id: createId('proj'),
         chapterId: targetChapterId,
+        sectionStyle: inheritedStyle,
         media: p.media.map((m) => ({ ...m, id: createId('media') })),
       });
     }

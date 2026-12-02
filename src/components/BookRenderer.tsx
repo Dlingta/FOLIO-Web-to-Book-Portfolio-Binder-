@@ -4,13 +4,13 @@ import {
   BookDocument,
   Chapter,
   DesignDNA,
-  GlobalBindingSettings,
   MediaItem,
   OutlineNodeType,
   PreflightIssue,
   PrintOnlyPage,
   ProjectItem,
   SHEET_FORMATS,
+  SectionStyle,
   sanitizeHref,
   sanitizeMediaSrc,
 } from '../types';
@@ -54,55 +54,48 @@ export interface RenderedSheet {
   chapterProjects?: Array<{ project: ProjectItem; pageNumber: number }>;
 }
 
-export function resolveEffectiveDNA(dna: DesignDNA, settings: GlobalBindingSettings): DesignDNA {
-  if (settings.followOriginalDNA) {
-    return dna;
+function isColorDark(color?: string): boolean | null {
+  if (!color) return null;
+  const hex = color.trim().match(/^#([0-9a-f]{6})$/i);
+  if (hex) {
+    const r = parseInt(hex[1].slice(0, 2), 16);
+    const g = parseInt(hex[1].slice(2, 4), 16);
+    const b = parseInt(hex[1].slice(4, 6), 16);
+    return (0.299 * r + 0.587 * g + 0.114 * b) / 255 < 0.45;
   }
-
-  const radius = settings.inheritRadius ? dna.borderRadius : settings.radiusOverride;
-
-  if (settings.paperOverride === 'warm-paper') {
-    return {
-      ...dna,
-      bgColor: '#F8F6F1',
-      surfaceColor: '#FFFFFF',
-      textColor: '#1B1A17',
-      mutedColor: '#69665E',
-      borderColor: 'rgba(27, 26, 23, 0.11)',
-      borderRadius: radius,
-      themeMode: 'light',
-    };
+  const rgb = color.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/i);
+  if (rgb) {
+    return (0.299 * +rgb[1] + 0.587 * +rgb[2] + 0.114 * +rgb[3]) / 255 < 0.45;
   }
+  return null;
+}
 
-  if (settings.paperOverride === 'pure-white') {
-    return {
-      ...dna,
-      bgColor: '#FFFFFF',
-      surfaceColor: '#F6F6F5',
-      textColor: '#141414',
-      mutedColor: '#666664',
-      borderColor: 'rgba(20, 20, 20, 0.11)',
-      borderRadius: radius,
-      themeMode: 'light',
-    };
-  }
-
-  if (settings.paperOverride === 'obsidian') {
-    return {
-      ...dna,
-      bgColor: '#0D0D0F',
-      surfaceColor: '#161619',
-      textColor: '#F0EFEA',
-      mutedColor: '#98968E',
-      borderColor: 'rgba(240, 239, 234, 0.14)',
-      borderRadius: radius,
-      themeMode: 'dark',
-    };
-  }
-
+/**
+ * Strictly inherits 100% of the original website's Design DNA, layering per-section
+ * captured styles verbatim whenever a specific section on the original site has its own
+ * background, typography, alignment, or radius.
+ */
+export function mergeSectionDNA(base: DesignDNA, section?: SectionStyle): DesignDNA {
+  if (!section) return base;
+  const bgColor = section.bgColor || base.bgColor;
+  const darkCheck = isColorDark(bgColor);
+  const themeMode = darkCheck === null ? base.themeMode : darkCheck ? 'dark' : 'light';
   return {
-    ...dna,
-    borderRadius: radius,
+    ...base,
+    bgColor,
+    surfaceColor: section.surfaceColor || base.surfaceColor,
+    textColor: section.textColor || base.textColor,
+    mutedColor: section.mutedColor || base.mutedColor,
+    accentColor: section.accentColor || base.accentColor,
+    borderColor: section.borderColor || base.borderColor,
+    fontFamily: section.fontFamily || base.fontFamily,
+    borderRadius: section.borderRadius ?? base.borderRadius,
+    cardShadow: section.cardShadow || base.cardShadow,
+    typography: {
+      ...base.typography,
+      textAlign: section.textAlign || base.typography.textAlign,
+    },
+    themeMode,
   };
 }
 
@@ -199,7 +192,7 @@ export function buildBookSheets(doc: BookDocument): RenderedSheet[] {
     tocEntries.push({
       kind: 'about',
       label: snapshot.about.heading || '关于与理念',
-      sublabel: snapshot.about.subheading || 'About & Manifesto',
+      sublabel: snapshot.about.subheading || 'About',
       pageNumber: aboutPageNum,
       nodeType: 'about',
     });
@@ -265,7 +258,6 @@ export function buildBookSheets(doc: BookDocument): RenderedSheet[] {
       const nextProj = chapterProjects[i + 1];
       const projMedia = getOrderedVisibleMedia(proj);
 
-      // When user turns off "forceProjectPageBreak", pair two consecutive compact projects on one spread
       const canPair =
         !bindingSettings.forceProjectPageBreak &&
         nextProj &&
@@ -311,16 +303,15 @@ export function buildBookSheets(doc: BookDocument): RenderedSheet[] {
       }
 
       const projPageNum = sheets.length + 1;
+      const isOriginalGrid = proj.sectionStyle?.originalLayoutHint === 'grid';
       const firstSheetCapacity =
         proj.layoutMode === 'hero-bleed'
           ? 1
-          : proj.layoutMode === 'equal-height-grid'
+          : proj.layoutMode === 'equal-height-grid' || isOriginalGrid
             ? isA4
               ? 2
               : 3
-            : isA4
-              ? 2
-              : 2;
+            : 2;
 
       const primaryMedia = projMedia.slice(0, firstSheetCapacity);
       const overflowMedia = projMedia.slice(firstSheetCapacity);
@@ -348,8 +339,7 @@ export function buildBookSheets(doc: BookDocument): RenderedSheet[] {
         nodeId: proj.id,
       });
 
-      // Paginate overflow media onto dedicated continuation plate sheets (zero clipping / zero mid-image split)
-      const perPlateSheet = isA4 ? 2 : 2;
+      const perPlateSheet = 2;
       for (let mIdx = 0; mIdx < overflowMedia.length; mIdx += perPlateSheet) {
         const chunk = overflowMedia.slice(mIdx, mIdx + perPlateSheet);
         const plateNum = Math.floor(mIdx / perPlateSheet) + 2;
@@ -437,14 +427,14 @@ export function runPreflightAudit(doc: BookDocument): PreflightIssue[] {
   }
 
   const aboutChars = snapshot.about.paragraphs.join('').length;
-  if (doc.aboutVisible && aboutChars > 460) {
+  if (doc.aboutVisible && aboutChars > 480) {
     issues.push({
       id: 'pf-about-dense',
       severity: 'info',
       nodeType: 'about',
       nodeTitle: '关于与理念',
       message: `关于页正文偏长（${aboutChars} 字）`,
-      detail: '建议精简至 350 字以内，保证纸面阅读的留白呼吸感。',
+      detail: '建议精简至 360 字以内，避免单页纸面文字过密。',
     });
   }
 
@@ -464,7 +454,7 @@ export function runPreflightAudit(doc: BookDocument): PreflightIssue[] {
         nodeId: proj.id,
         nodeTitle: proj.title,
         message: '项目缺少可见视觉图版',
-        detail: '当前所有图片已隐藏或未捕获到图片，建议在右侧勾选恢复或补充图源。',
+        detail: '当前所有图片已隐藏或未捕获到图片，可在右侧勾选恢复或补充图源。',
       });
     }
 
@@ -478,7 +468,7 @@ export function runPreflightAudit(doc: BookDocument): PreflightIssue[] {
             nodeId: proj.id,
             nodeTitle: proj.title,
             message: `图片地址无效：${m.alt}`,
-            detail: '建议在右侧图片筛选器中隐藏该项，或替换为有效高清图片链接。',
+            detail: '建议在右侧图片筛选器中隐藏该项，或替换为有效图片链接。',
           });
         } else if (m.naturalWidth && m.naturalWidth < 720) {
           issues.push({
@@ -505,7 +495,7 @@ export function runPreflightAudit(doc: BookDocument): PreflightIssue[] {
     }
 
     const totalText = proj.summary.length + proj.paragraphs.join('').length;
-    if (totalText > 380) {
+    if (totalText > 400) {
       issues.push({
         id: `pf-dense-${proj.id}`,
         severity: 'info',
@@ -513,7 +503,7 @@ export function runPreflightAudit(doc: BookDocument): PreflightIssue[] {
         nodeId: proj.id,
         nodeTitle: proj.title,
         message: `单页文字密度较高（${totalText} 字）`,
-        detail: '纸质阅读单页建议控制在 260–340 字以内，可精简概述以突出图版。',
+        detail: '纸质阅读单页建议控制在 260–360 字以内，以保持原站视觉呼吸感。',
       });
     }
   }
@@ -524,9 +514,8 @@ export function runPreflightAudit(doc: BookDocument): PreflightIssue[] {
 interface MediaFrameProps {
   media: MediaItem;
   dna: DesignDNA;
-  inheritRadius: boolean;
+  preventSplit: boolean;
   className?: string;
-  objectFit?: 'cover' | 'contain';
   compactCaption?: boolean;
   fullBleed?: boolean;
 }
@@ -534,9 +523,8 @@ interface MediaFrameProps {
 function MediaFrame({
   media,
   dna,
-  inheritRadius,
+  preventSplit,
   className = '',
-  objectFit = 'cover',
   compactCaption = false,
   fullBleed = false,
 }: MediaFrameProps) {
@@ -546,17 +534,15 @@ function MediaFrame({
       ? sanitizeMediaSrc(media.posterSrc)
       : sanitizeMediaSrc(media.src);
 
-  const radiusPx = fullBleed
-    ? 0
-    : inheritRadius
-      ? media.borderRadius ?? dna.borderRadius
-      : dna.borderRadius;
-
-  const safeLink = sanitizeHref(media.sourceUrl || (media.type === 'video' ? media.src : undefined));
+  const radiusPx = fullBleed ? 0 : media.borderRadius ?? dna.borderRadius;
+  const safeLink = sanitizeHref(
+    media.sourceUrl || (media.type === 'video' ? media.src : undefined)
+  );
+  const fitMode = media.objectFit === 'contain' ? 'object-contain' : 'object-cover';
 
   return (
     <figure
-      className={`print-avoid-break flex flex-col ${className}`}
+      className={`${preventSplit ? 'print-avoid-break' : ''} flex flex-col ${className}`}
       style={{ margin: 0, minHeight: 0 }}
     >
       <div
@@ -565,6 +551,7 @@ function MediaFrame({
           borderRadius: `${radiusPx}px`,
           backgroundColor: dna.surfaceColor,
           border: fullBleed ? 'none' : `1px solid ${dna.borderColor}`,
+          boxShadow: fullBleed ? 'none' : dna.cardShadow,
           minHeight: 0,
         }}
       >
@@ -574,18 +561,13 @@ function MediaFrame({
             alt={media.alt}
             referrerPolicy="no-referrer"
             onError={() => setFailed(true)}
-            className={`w-full h-full block ${
-              objectFit === 'contain' ? 'object-contain' : 'object-cover'
-            }`}
+            className={`w-full h-full block ${fitMode}`}
           />
         ) : (
           <div
             className="w-full h-full flex flex-col items-center justify-center p-6 text-center"
             style={{
-              background:
-                dna.themeMode === 'dark'
-                  ? `linear-gradient(135deg, ${dna.surfaceColor}, ${dna.bgColor})`
-                  : `linear-gradient(135deg, ${dna.surfaceColor}, ${dna.bgColor})`,
+              backgroundColor: dna.surfaceColor,
               color: dna.mutedColor,
             }}
           >
@@ -601,7 +583,7 @@ function MediaFrame({
           </div>
         )}
 
-        {/* Restrained architectural video freeze-frame strip */}
+        {/* PDF-necessary adjustment: video freeze-frame strip with clickable back-link */}
         {media.type === 'video' && (
           <div
             className="absolute inset-x-0 bottom-0 flex items-center justify-between gap-3 px-3.5 py-2.5"
@@ -669,11 +651,29 @@ export const BookSheetView: React.FC<BookSheetViewProps> = ({
   isPrintMode = false,
 }) => {
   const { snapshot, bindingSettings } = doc;
-  const dna = resolveEffectiveDNA(snapshot.designDNA, bindingSettings);
+  const baseDNA = snapshot.designDNA;
+
+  // Resolve exact per-sheet DNA from the original website (no forced theme override)
+  const dna =
+    sheet.kind === 'cover'
+      ? mergeSectionDNA(baseDNA, snapshot.coverStyle)
+      : sheet.kind === 'about'
+        ? mergeSectionDNA(baseDNA, snapshot.about.sectionStyle)
+        : (sheet.kind === 'project' || sheet.kind === 'project-plate') && sheet.project
+          ? mergeSectionDNA(baseDNA, sheet.project.sectionStyle)
+          : baseDNA;
+
   const dims = SHEET_FORMATS[bindingSettings.pageFormat];
   const isA4 = bindingSettings.pageFormat === 'A4';
   const showChrome = sheet.kind !== 'cover';
   const pageLabel = `${String(sheet.pageNumber).padStart(2, '0')} / ${String(totalPages).padStart(2, '0')}`;
+  const typo = dna.typography;
+  const preventSplit = bindingSettings.preventMediaSplit;
+
+  // Proportional print heading scale derived directly from original site typography
+  const heroTitleSize = `${Math.max(30, Math.min(52, Math.round(typo.headingSizePx * 1.15)))}px`;
+  const sectionTitleSize = `${Math.max(22, Math.min(34, Math.round(typo.headingSizePx * 0.78)))}px`;
+  const bodyFontSize = `${Math.max(12, Math.min(15, Math.round(typo.bodySizePx * 0.92)))}px`;
 
   const sheetStyle: React.CSSProperties = {
     width: isPrintMode ? `${dims.widthMm}mm` : `${dims.widthPx}px`,
@@ -681,6 +681,7 @@ export const BookSheetView: React.FC<BookSheetViewProps> = ({
     backgroundColor: dna.bgColor,
     color: dna.textColor,
     fontFamily: dna.bodyFontFamily,
+    fontWeight: typo.bodyWeight,
     position: 'relative',
     overflow: 'hidden',
     display: 'flex',
@@ -688,7 +689,7 @@ export const BookSheetView: React.FC<BookSheetViewProps> = ({
   };
 
   const padX = isA4 ? '48px' : '56px';
-  const padY = isA4 ? '46px' : '42px';
+  const padY = isA4 ? '44px' : '38px';
 
   const renderRunningChrome = () => {
     if (!showChrome) return null;
@@ -729,11 +730,11 @@ export const BookSheetView: React.FC<BookSheetViewProps> = ({
     );
   };
 
-  // 1. COVER SHEET
+  // 1. COVER SHEET (Follows exact original ground, alignment, typography, radius)
   if (sheet.kind === 'cover') {
     const coverImg = snapshot.coverImage;
-    const isLight = dna.themeMode === 'light';
     const yearSpan = new Date(snapshot.capturedAt || Date.now()).getFullYear();
+    const isCentered = typo.textAlign === 'center';
 
     return (
       <article style={sheetStyle}>
@@ -741,16 +742,18 @@ export const BookSheetView: React.FC<BookSheetViewProps> = ({
           <div className="flex flex-col h-full justify-between" style={{ padding: '56px 52px' }}>
             <div className="flex items-center justify-between text-[11px] tracking-wider" style={{ color: dna.mutedColor }}>
               <span>{snapshot.authorName}</span>
-              <span className="font-mono tabular-nums">PORTFOLIO EDITION · {yearSpan}</span>
+              <span className="font-mono tabular-nums">PORTFOLIO · {yearSpan}</span>
             </div>
 
             <div className="my-8 flex-1 flex flex-col justify-between gap-8 min-h-0">
-              <div>
+              <div style={{ textAlign: isCentered ? 'center' : 'left' }}>
                 <h1
-                  className="font-semibold tracking-tight leading-[1.12]"
                   style={{
                     fontFamily: dna.fontFamily,
-                    fontSize: '46px',
+                    fontSize: heroTitleSize,
+                    fontWeight: typo.headingWeight,
+                    lineHeight: typo.headingLineHeight,
+                    letterSpacing: typo.headingLetterSpacing,
                     color: dna.textColor,
                     textWrap: 'balance',
                   }}
@@ -758,8 +761,13 @@ export const BookSheetView: React.FC<BookSheetViewProps> = ({
                   {snapshot.siteTitle}
                 </h1>
                 <p
-                  className="mt-4 text-[15px] leading-relaxed max-w-[540px]"
-                  style={{ color: dna.mutedColor }}
+                  className={`mt-4 leading-relaxed ${isCentered ? 'mx-auto' : ''}`}
+                  style={{
+                    color: dna.mutedColor,
+                    fontSize: bodyFontSize,
+                    lineHeight: typo.bodyLineHeight,
+                    maxWidth: '540px',
+                  }}
                 >
                   {snapshot.siteSubtitle}
                 </p>
@@ -767,12 +775,7 @@ export const BookSheetView: React.FC<BookSheetViewProps> = ({
 
               {coverImg && (
                 <div className="flex-1 min-h-0">
-                  <MediaFrame
-                    media={coverImg}
-                    dna={dna}
-                    inheritRadius={bindingSettings.inheritRadius}
-                    className="h-full"
-                  />
+                  <MediaFrame media={coverImg} dna={dna} preventSplit={preventSplit} className="h-full" />
                 </div>
               )}
             </div>
@@ -788,153 +791,71 @@ export const BookSheetView: React.FC<BookSheetViewProps> = ({
                 {snapshot.authorRole && <div className="mt-0.5 text-[11px]">{snapshot.authorRole}</div>}
               </div>
               <div className="text-right font-mono tabular-nums text-[11px]">
-                <span style={{ color: dna.accentColor }}>●</span>{' '}
                 {snapshot.colophon.website.replace(/^https?:\/\//, '') || 'Selected Works'}
               </div>
             </div>
           </div>
         ) : (
-          /* 16:9 Cover: Respects Dark Full-Bleed vs Light Card Archetype */
-          !isLight && coverImg ? (
-            <div className="relative w-full h-full flex flex-col justify-between">
-              <div className="absolute inset-0">
-                <MediaFrame
-                  media={coverImg}
-                  dna={dna}
-                  inheritRadius={false}
-                  fullBleed
-                  className="w-full h-full"
-                />
-                <div
-                  className="absolute inset-0"
-                  style={{
-                    background:
-                      'linear-gradient(90deg, rgba(10,10,12,0.88) 0%, rgba(10,10,12,0.58) 48%, rgba(10,10,12,0.22) 100%)',
-                  }}
-                />
+          <div className="grid grid-cols-12 h-full gap-10" style={{ padding: '44px 56px' }}>
+            <div
+              className={`${coverImg ? 'col-span-5' : 'col-span-12'} flex flex-col justify-between py-2`}
+              style={{ textAlign: isCentered && !coverImg ? 'center' : 'left' }}
+            >
+              <div className="text-[11px] font-mono tabular-nums tracking-wider" style={{ color: dna.mutedColor }}>
+                PORTFOLIO · {yearSpan}
               </div>
 
-              <div
-                className="relative z-10 flex items-center justify-between text-[11.5px] tracking-wider"
-                style={{ padding: '38px 56px 0', color: 'rgba(240,239,234,0.72)' }}
-              >
-                <span>{snapshot.authorName}</span>
-                <span className="font-mono tabular-nums">SELECTED ARCHIVE · {yearSpan}</span>
-              </div>
-
-              <div className="relative z-10 max-w-[660px]" style={{ padding: '0 56px' }}>
-                <div
-                  className="w-10 h-[2px] mb-6"
-                  style={{ backgroundColor: dna.accentColor }}
-                />
+              <div>
+                <div className="w-8 h-[2px] mb-5" style={{ backgroundColor: dna.accentColor }} />
                 <h1
-                  className="font-semibold tracking-tight leading-[1.12]"
                   style={{
                     fontFamily: dna.fontFamily,
-                    fontSize: '50px',
-                    color: '#F5F4F0',
+                    fontSize: heroTitleSize,
+                    fontWeight: typo.headingWeight,
+                    lineHeight: typo.headingLineHeight,
+                    letterSpacing: typo.headingLetterSpacing,
+                    color: dna.textColor,
                     textWrap: 'balance',
                   }}
                 >
                   {snapshot.siteTitle}
                 </h1>
                 <p
-                  className="mt-4 text-[15px] leading-relaxed max-w-[520px]"
-                  style={{ color: 'rgba(240,239,234,0.78)' }}
+                  className="mt-4"
+                  style={{
+                    color: dna.mutedColor,
+                    fontSize: bodyFontSize,
+                    lineHeight: typo.bodyLineHeight,
+                  }}
                 >
                   {snapshot.siteSubtitle}
                 </p>
               </div>
 
-              <div
-                className="relative z-10 flex items-center justify-between text-[12px]"
-                style={{
-                  padding: '0 56px 38px',
-                  color: 'rgba(240,239,234,0.72)',
-                }}
-              >
-                <span>{snapshot.authorRole || snapshot.colophon.location}</span>
-                <span className="font-mono tabular-nums">
-                  {snapshot.colophon.website.replace(/^https?:\/\//, '')}
-                </span>
-              </div>
-            </div>
-          ) : (
-            <div className="grid grid-cols-12 h-full gap-10" style={{ padding: '44px 56px' }}>
-              <div className="col-span-5 flex flex-col justify-between py-2">
-                <div className="text-[11px] font-mono tabular-nums tracking-wider" style={{ color: dna.mutedColor }}>
-                  PORTFOLIO EDITION · {yearSpan}
+              <div className="pt-4 text-[12px]" style={{ borderTop: `1px solid ${dna.borderColor}` }}>
+                <div className="font-medium" style={{ color: dna.textColor }}>
+                  {snapshot.authorName}
                 </div>
-
-                <div>
-                  <div
-                    className="w-8 h-[2px] mb-5"
-                    style={{ backgroundColor: dna.accentColor }}
-                  />
-                  <h1
-                    className="font-semibold tracking-tight leading-[1.15]"
-                    style={{
-                      fontFamily: dna.fontFamily,
-                      fontSize: '40px',
-                      color: dna.textColor,
-                      textWrap: 'balance',
-                    }}
-                  >
-                    {snapshot.siteTitle}
-                  </h1>
-                  <p
-                    className="mt-4 text-[14px] leading-relaxed"
-                    style={{ color: dna.mutedColor }}
-                  >
-                    {snapshot.siteSubtitle}
-                  </p>
-                </div>
-
-                <div
-                  className="pt-4 text-[12px]"
-                  style={{ borderTop: `1px solid ${dna.borderColor}` }}
-                >
-                  <div className="font-medium" style={{ color: dna.textColor }}>
-                    {snapshot.authorName}
-                  </div>
-                  {snapshot.authorRole && (
-                    <div className="mt-0.5 text-[11.5px]" style={{ color: dna.mutedColor }}>
-                      {snapshot.authorRole}
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              <div className="col-span-7 h-full min-h-0">
-                {coverImg ? (
-                  <MediaFrame
-                    media={coverImg}
-                    dna={dna}
-                    inheritRadius={bindingSettings.inheritRadius}
-                    className="h-full"
-                  />
-                ) : (
-                  <div
-                    className="w-full h-full flex items-center justify-center"
-                    style={{
-                      backgroundColor: dna.surfaceColor,
-                      borderRadius: `${dna.borderRadius}px`,
-                      border: `1px solid ${dna.borderColor}`,
-                      color: dna.mutedColor,
-                    }}
-                  >
-                    {snapshot.siteTitle}
+                {snapshot.authorRole && (
+                  <div className="mt-0.5 text-[11.5px]" style={{ color: dna.mutedColor }}>
+                    {snapshot.authorRole}
                   </div>
                 )}
               </div>
             </div>
-          )
+
+            {coverImg && (
+              <div className="col-span-7 h-full min-h-0">
+                <MediaFrame media={coverImg} dna={dna} preventSplit={preventSplit} className="h-full" />
+              </div>
+            )}
+          </div>
         )}
       </article>
     );
   }
 
-  // 2. ABOUT & MANIFESTO SHEET
+  // 2. ABOUT SHEET (Inherits original About section colors & typography)
   if (sheet.kind === 'about') {
     const { about } = snapshot;
     const hasPortrait = Boolean(about.portrait);
@@ -959,13 +880,16 @@ export const BookSheetView: React.FC<BookSheetViewProps> = ({
                   className="text-[11px] font-mono tracking-wider uppercase"
                   style={{ color: dna.accentColor }}
                 >
-                  {about.subheading || 'About & Manifesto'}
+                  {about.subheading || 'About'}
                 </div>
                 <h2
-                  className="mt-3 font-semibold tracking-tight leading-snug"
+                  className="mt-3"
                   style={{
                     fontFamily: dna.fontFamily,
-                    fontSize: isA4 ? '32px' : '30px',
+                    fontSize: sectionTitleSize,
+                    fontWeight: typo.headingWeight,
+                    lineHeight: typo.headingLineHeight,
+                    letterSpacing: typo.headingLetterSpacing,
                     color: dna.textColor,
                     textWrap: 'balance',
                   }}
@@ -978,15 +902,19 @@ export const BookSheetView: React.FC<BookSheetViewProps> = ({
                     about.paragraphs.map((para, idx) => (
                       <p
                         key={idx}
-                        className="text-[13.5px] leading-[1.82]"
-                        style={{ color: dna.textColor, opacity: 0.9 }}
+                        style={{
+                          color: dna.textColor,
+                          opacity: 0.9,
+                          fontSize: bodyFontSize,
+                          lineHeight: typo.bodyLineHeight,
+                        }}
                       >
                         {para}
                       </p>
                     ))
                   ) : (
-                    <p className="text-[13.5px] leading-relaxed" style={{ color: dna.mutedColor }}>
-                      可在右侧检查器中补充个人简介、创作理念与核心实践方向。
+                    <p style={{ color: dna.mutedColor, fontSize: bodyFontSize }}>
+                      可在右侧检查器中补充个人简介与创作理念。
                     </p>
                   )}
                 </div>
@@ -1016,12 +944,7 @@ export const BookSheetView: React.FC<BookSheetViewProps> = ({
 
             {hasPortrait && about.portrait && (
               <div className={`${isA4 ? 'h-[360px]' : 'col-span-5 h-full'} min-h-0`}>
-                <MediaFrame
-                  media={about.portrait}
-                  dna={dna}
-                  inheritRadius={bindingSettings.inheritRadius}
-                  className="h-full"
-                />
+                <MediaFrame media={about.portrait} dna={dna} preventSplit={preventSplit} className="h-full" />
               </div>
             )}
 
@@ -1032,10 +955,11 @@ export const BookSheetView: React.FC<BookSheetViewProps> = ({
                   backgroundColor: dna.surfaceColor,
                   borderRadius: `${dna.borderRadius}px`,
                   border: `1px solid ${dna.borderColor}`,
+                  boxShadow: dna.cardShadow,
                 }}
               >
                 <div className="text-[11px] font-mono tracking-wider" style={{ color: dna.accentColor }}>
-                  PRACTICE PROFILE
+                  PROFILE
                 </div>
                 <div
                   className="mt-3 text-[20px] font-medium leading-snug"
@@ -1064,7 +988,7 @@ export const BookSheetView: React.FC<BookSheetViewProps> = ({
     );
   }
 
-  // 3. TABLE OF CONTENTS (INDEX) SHEET — High-order editorial index with live page numbers
+  // 3. TABLE OF CONTENTS (INDEX) SHEET — Inherits exact site DNA
   if (sheet.kind === 'toc') {
     const entries = sheet.tocEntries || [];
     const useTwoColumns = !isA4 && entries.length > 7;
@@ -1078,14 +1002,22 @@ export const BookSheetView: React.FC<BookSheetViewProps> = ({
             padding: `${padY} ${padX} ${bindingSettings.showPageNumbers ? 54 : 42}px`,
           }}
         >
-          <div className="flex items-baseline justify-between pb-5" style={{ borderBottom: `1px solid ${dna.borderColor}` }}>
+          <div
+            className="flex items-baseline justify-between pb-5"
+            style={{ borderBottom: `1px solid ${dna.borderColor}` }}
+          >
             <div>
               <span className="text-[11px] font-mono tracking-widest uppercase" style={{ color: dna.accentColor }}>
                 Contents / Index
               </span>
               <h2
-                className="mt-1.5 font-semibold tracking-tight"
-                style={{ fontFamily: dna.fontFamily, fontSize: isA4 ? '32px' : '28px' }}
+                className="mt-1.5"
+                style={{
+                  fontFamily: dna.fontFamily,
+                  fontSize: sectionTitleSize,
+                  fontWeight: typo.headingWeight,
+                  letterSpacing: typo.headingLetterSpacing,
+                }}
               >
                 总目录
               </h2>
@@ -1164,7 +1096,7 @@ export const BookSheetView: React.FC<BookSheetViewProps> = ({
     );
   }
 
-  // 4. CHAPTER DIVIDER SHEET — Generous whitespace, chapter number, bilingual title & curatorial note
+  // 4. CHAPTER DIVIDER SHEET — Inherits exact site DNA
   if (sheet.kind === 'chapter' && sheet.chapter) {
     const ch = sheet.chapter;
     const works = sheet.chapterProjects || [];
@@ -1193,10 +1125,12 @@ export const BookSheetView: React.FC<BookSheetViewProps> = ({
 
           <div className="max-w-[660px] my-auto py-8">
             <h2
-              className="font-semibold tracking-tight leading-[1.18]"
               style={{
                 fontFamily: dna.fontFamily,
-                fontSize: isA4 ? '42px' : '40px',
+                fontSize: heroTitleSize,
+                fontWeight: typo.headingWeight,
+                lineHeight: typo.headingLineHeight,
+                letterSpacing: typo.headingLetterSpacing,
                 color: dna.textColor,
                 textWrap: 'balance',
               }}
@@ -1213,8 +1147,13 @@ export const BookSheetView: React.FC<BookSheetViewProps> = ({
             )}
             {ch.statement && (
               <p
-                className="mt-7 text-[14px] leading-[1.85] max-w-[540px]"
-                style={{ color: dna.textColor, opacity: 0.84 }}
+                className="mt-7 max-w-[540px]"
+                style={{
+                  color: dna.textColor,
+                  opacity: 0.84,
+                  fontSize: bodyFontSize,
+                  lineHeight: typo.bodyLineHeight,
+                }}
               >
                 {ch.statement}
               </p>
@@ -1268,8 +1207,12 @@ export const BookSheetView: React.FC<BookSheetViewProps> = ({
               {pp.kind === 'cv' ? 'Curriculum Vitae · Print Exclusive' : 'Submission Note · Print Exclusive'}
             </div>
             <h2
-              className="mt-2 font-semibold tracking-tight"
-              style={{ fontFamily: dna.fontFamily, fontSize: isA4 ? '30px' : '27px' }}
+              className="mt-2"
+              style={{
+                fontFamily: dna.fontFamily,
+                fontSize: sectionTitleSize,
+                fontWeight: typo.headingWeight,
+              }}
             >
               {pp.title}
             </h2>
@@ -1291,8 +1234,12 @@ export const BookSheetView: React.FC<BookSheetViewProps> = ({
                   {pp.body.split('\n').filter(Boolean).map((line, idx) => (
                     <p
                       key={idx}
-                      className="text-[13.5px] leading-[1.82]"
-                      style={{ color: dna.textColor, opacity: 0.9 }}
+                      style={{
+                        color: dna.textColor,
+                        opacity: 0.9,
+                        fontSize: bodyFontSize,
+                        lineHeight: typo.bodyLineHeight,
+                      }}
                     >
                       {line}
                     </p>
@@ -1301,9 +1248,7 @@ export const BookSheetView: React.FC<BookSheetViewProps> = ({
               )}
 
               {pp.sections && pp.sections.length > 0 && (
-                <div
-                  className={`mt-6 grid gap-8 ${isA4 ? 'grid-cols-1' : 'grid-cols-2'}`}
-                >
+                <div className={`mt-6 grid gap-8 ${isA4 ? 'grid-cols-1' : 'grid-cols-2'}`}>
                   {pp.sections.map((sec, sIdx) => (
                     <div key={sIdx}>
                       <h3
@@ -1317,7 +1262,7 @@ export const BookSheetView: React.FC<BookSheetViewProps> = ({
                       </h3>
                       <div className="space-y-4">
                         {sec.items.map((entry, eIdx) => (
-                          <div key={eIdx} className="print-avoid-break">
+                          <div key={eIdx} className={preventSplit ? 'print-avoid-break' : ''}>
                             <div className="flex items-baseline justify-between gap-2">
                               <span className="text-[13px] font-medium" style={{ color: dna.textColor }}>
                                 {entry.title}
@@ -1329,10 +1274,7 @@ export const BookSheetView: React.FC<BookSheetViewProps> = ({
                                 {entry.period}
                               </span>
                             </div>
-                            <p
-                              className="mt-1 text-[12px] leading-relaxed"
-                              style={{ color: dna.mutedColor }}
-                            >
+                            <p className="mt-1 text-[12px] leading-relaxed" style={{ color: dna.mutedColor }}>
                               {entry.detail}
                             </p>
                           </div>
@@ -1370,24 +1312,27 @@ export const BookSheetView: React.FC<BookSheetViewProps> = ({
           }}
         >
           {[p1, p2].map((proj) => {
+            const pDna = mergeSectionDNA(baseDNA, proj.sectionStyle);
             const hero = getOrderedVisibleMedia(proj)[0];
             const metaLine = [proj.year, proj.role, proj.scale].filter(Boolean).join(' · ');
             return (
               <div
                 key={proj.id}
-                className="print-avoid-break flex flex-col min-h-0 p-5"
+                className={`${preventSplit ? 'print-avoid-break' : ''} flex flex-col min-h-0 p-5`}
                 style={{
-                  backgroundColor: dna.surfaceColor,
-                  borderRadius: `${dna.borderRadius}px`,
-                  border: `1px solid ${dna.borderColor}`,
+                  backgroundColor: pDna.bgColor !== dna.bgColor ? pDna.bgColor : pDna.surfaceColor,
+                  color: pDna.textColor,
+                  borderRadius: `${pDna.borderRadius}px`,
+                  border: `1px solid ${pDna.borderColor}`,
+                  boxShadow: pDna.cardShadow,
                 }}
               >
                 {hero && (
                   <div className="h-[54%] min-h-0 mb-4">
                     <MediaFrame
                       media={hero}
-                      dna={dna}
-                      inheritRadius={bindingSettings.inheritRadius}
+                      dna={pDna}
+                      preventSplit={preventSplit}
                       compactCaption
                       className="h-full"
                     />
@@ -1395,24 +1340,27 @@ export const BookSheetView: React.FC<BookSheetViewProps> = ({
                 )}
                 <div className="flex flex-col flex-1 min-h-0">
                   {metaLine && (
-                    <div className="text-[11px] font-mono tabular-nums" style={{ color: dna.mutedColor }}>
+                    <div className="text-[11px] font-mono tabular-nums" style={{ color: pDna.mutedColor }}>
                       {metaLine}
                     </div>
                   )}
                   <h3
-                    className="mt-1.5 text-[20px] font-semibold tracking-tight leading-snug"
-                    style={{ fontFamily: dna.fontFamily }}
+                    className="mt-1.5 text-[20px] leading-snug"
+                    style={{
+                      fontFamily: pDna.fontFamily,
+                      fontWeight: pDna.typography.headingWeight,
+                    }}
                   >
                     {proj.title}
                   </h3>
                   {proj.subtitle && (
-                    <div className="text-[12px] mt-0.5" style={{ color: dna.mutedColor }}>
+                    <div className="text-[12px] mt-0.5" style={{ color: pDna.mutedColor }}>
                       {proj.subtitle}
                     </div>
                   )}
                   <p
                     className="mt-3 text-[12.5px] leading-[1.7] line-clamp-4"
-                    style={{ color: dna.textColor, opacity: 0.88 }}
+                    style={{ color: pDna.textColor, opacity: 0.88 }}
                   >
                     {proj.summary}
                   </p>
@@ -1425,35 +1373,27 @@ export const BookSheetView: React.FC<BookSheetViewProps> = ({
     );
   }
 
-  // 7. PROJECT MAIN SHEET (3 micro-surgical modes: hero-bleed / original-flow / equal-height-grid)
+  // 7. PROJECT MAIN SHEET — Follows exact per-project original colors, typography & layout hint
   if (sheet.kind === 'project' && sheet.project) {
     const proj = sheet.project;
     const mediaList = sheet.plateMedia || [];
     const metaParts = [proj.year, proj.role, proj.scale].filter(Boolean);
     const safeUrl = sanitizeHref(proj.sourceUrl);
+    const layoutHint = proj.sectionStyle?.originalLayoutHint || 'split-media-right';
 
-    // MODE A: Hero Full-Bleed Framing (首图满出血装裱)
+    // MODE A: Hero Full-Bleed Framing
     if (proj.layoutMode === 'hero-bleed' && mediaList[0]) {
       const hero = mediaList[0];
       return (
         <article style={sheetStyle}>
-          <div
-            className="relative w-full shrink-0"
-            style={{ height: isA4 ? '56%' : '62%' }}
-          >
-            <MediaFrame
-              media={hero}
-              dna={dna}
-              inheritRadius={false}
-              fullBleed
-              className="w-full h-full"
-            />
+          <div className="relative w-full shrink-0" style={{ height: isA4 ? '56%' : '62%' }}>
+            <MediaFrame media={hero} dna={dna} preventSplit={preventSplit} fullBleed className="w-full h-full" />
             {bindingSettings.showRunningHeader && (
               <div
                 className="absolute top-0 inset-x-0 flex items-center justify-between text-[10.5px] tracking-wide"
                 style={{
                   padding: `18px ${padX}`,
-                  background: 'linear-gradient(to bottom, rgba(10,10,12,0.55), transparent)',
+                  background: 'linear-gradient(to bottom, rgba(10,10,12,0.52), transparent)',
                   color: 'rgba(245,244,240,0.9)',
                 }}
               >
@@ -1477,10 +1417,13 @@ export const BookSheetView: React.FC<BookSheetViewProps> = ({
                   </div>
                 )}
                 <h2
-                  className="mt-1.5 font-semibold tracking-tight leading-snug"
+                  className="mt-1.5"
                   style={{
                     fontFamily: dna.fontFamily,
-                    fontSize: isA4 ? '30px' : '26px',
+                    fontSize: sectionTitleSize,
+                    fontWeight: typo.headingWeight,
+                    lineHeight: typo.headingLineHeight,
+                    letterSpacing: typo.headingLetterSpacing,
                     textWrap: 'balance',
                   }}
                 >
@@ -1500,7 +1443,14 @@ export const BookSheetView: React.FC<BookSheetViewProps> = ({
 
               <div className={`${isA4 ? '' : 'col-span-7'} space-y-2.5`}>
                 {proj.summary && (
-                  <p className="text-[13px] leading-[1.78]" style={{ color: dna.textColor, opacity: 0.92 }}>
+                  <p
+                    style={{
+                      color: dna.textColor,
+                      opacity: 0.92,
+                      fontSize: bodyFontSize,
+                      lineHeight: typo.bodyLineHeight,
+                    }}
+                  >
                     {proj.summary}
                   </p>
                 )}
@@ -1541,8 +1491,8 @@ export const BookSheetView: React.FC<BookSheetViewProps> = ({
       );
     }
 
-    // MODE B: Equal-Height Side-by-Side Grid (多图等高并置 · 防腰斩)
-    if (proj.layoutMode === 'equal-height-grid') {
+    // MODE B: Equal-Height Side-by-Side Grid (or original webpage multi-column grid)
+    if (proj.layoutMode === 'equal-height-grid' || (proj.layoutMode === 'original-flow' && layoutHint === 'grid' && mediaList.length >= 2)) {
       const colCount = Math.max(1, Math.min(mediaList.length, isA4 ? 2 : 3));
       return (
         <article style={sheetStyle}>
@@ -1564,8 +1514,14 @@ export const BookSheetView: React.FC<BookSheetViewProps> = ({
                   </div>
                 )}
                 <h2
-                  className="mt-1 font-semibold tracking-tight leading-snug"
-                  style={{ fontFamily: dna.fontFamily, fontSize: isA4 ? '28px' : '24px' }}
+                  className="mt-1"
+                  style={{
+                    fontFamily: dna.fontFamily,
+                    fontSize: sectionTitleSize,
+                    fontWeight: typo.headingWeight,
+                    lineHeight: typo.headingLineHeight,
+                    letterSpacing: typo.headingLetterSpacing,
+                  }}
                 >
                   {proj.title}
                 </h2>
@@ -1576,7 +1532,14 @@ export const BookSheetView: React.FC<BookSheetViewProps> = ({
                 )}
               </div>
               <div className={isA4 ? '' : 'col-span-7'}>
-                <p className="text-[12.5px] leading-[1.75]" style={{ color: dna.textColor, opacity: 0.9 }}>
+                <p
+                  style={{
+                    color: dna.textColor,
+                    opacity: 0.9,
+                    fontSize: bodyFontSize,
+                    lineHeight: typo.bodyLineHeight,
+                  }}
+                >
                   {proj.summary}
                 </p>
                 {proj.tags.length > 0 && (
@@ -1589,7 +1552,7 @@ export const BookSheetView: React.FC<BookSheetViewProps> = ({
 
             {mediaList.length > 0 && (
               <div
-                className="flex-1 min-h-0 grid gap-5 print-avoid-break"
+                className={`flex-1 min-h-0 grid gap-5 ${preventSplit ? 'print-avoid-break' : ''}`}
                 style={{ gridTemplateColumns: `repeat(${colCount}, minmax(0, 1fr))` }}
               >
                 {mediaList.map((m) => (
@@ -1597,7 +1560,7 @@ export const BookSheetView: React.FC<BookSheetViewProps> = ({
                     key={m.id}
                     media={m}
                     dna={dna}
-                    inheritRadius={bindingSettings.inheritRadius}
+                    preventSplit={preventSplit}
                     compactCaption
                     className="h-full"
                   />
@@ -1609,10 +1572,141 @@ export const BookSheetView: React.FC<BookSheetViewProps> = ({
       );
     }
 
-    // MODE C (Default): Original Proportion Flow (尊重原比例流式 — smart portrait pairing!)
+    // MODE C (Default): Original Proportion Flow — Mirrors webpage left/right/stacked geometry + PDF portrait pairing
     const bothPortrait =
-      mediaList.length === 2 && mediaList.every((m) => m.aspectRatio < 0.9);
+      bindingSettings.pairPortraitImages &&
+      mediaList.length === 2 &&
+      mediaList.every((m) => m.aspectRatio < 0.9);
     const hasTwoMixed = mediaList.length === 2 && !bothPortrait;
+    const mediaOnLeft = layoutHint === 'split-media-left';
+
+    const textColumn = (
+      <div className="col-span-4 flex flex-col justify-between min-h-0">
+        <div>
+          {metaParts.length > 0 && (
+            <div className="text-[11px] font-mono tabular-nums" style={{ color: dna.accentColor }}>
+              {metaParts.join(' · ')}
+            </div>
+          )}
+          <h2
+            className="mt-2"
+            style={{
+              fontFamily: dna.fontFamily,
+              fontSize: sectionTitleSize,
+              fontWeight: typo.headingWeight,
+              lineHeight: typo.headingLineHeight,
+              letterSpacing: typo.headingLetterSpacing,
+              textWrap: 'balance',
+            }}
+          >
+            {proj.title}
+          </h2>
+          {proj.subtitle && (
+            <div className="mt-1 text-[12.5px]" style={{ color: dna.mutedColor }}>
+              {proj.subtitle}
+            </div>
+          )}
+
+          <div className="mt-4 pt-4 space-y-3" style={{ borderTop: `1px solid ${dna.borderColor}` }}>
+            {proj.summary && (
+              <p
+                style={{
+                  color: dna.textColor,
+                  opacity: 0.92,
+                  fontSize: bodyFontSize,
+                  lineHeight: typo.bodyLineHeight,
+                }}
+              >
+                {proj.summary}
+              </p>
+            )}
+            {proj.paragraphs[0] && (
+              <p className="text-[12px] leading-[1.75]" style={{ color: dna.mutedColor }}>
+                {proj.paragraphs[0]}
+              </p>
+            )}
+          </div>
+        </div>
+
+        <div className="pt-3 space-y-1.5">
+          {proj.tags.length > 0 && (
+            <div className="text-[11px]" style={{ color: dna.mutedColor }}>
+              {proj.tags.join(' · ')}
+            </div>
+          )}
+          {safeUrl && (
+            <a
+              href={safeUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 text-[11px] font-mono hover:underline"
+              style={{ color: dna.accentColor }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <span className="truncate max-w-[260px]">{safeUrl.replace(/^https?:\/\//, '')}</span>
+              <ExternalLink className="w-2.5 h-2.5 shrink-0" />
+            </a>
+          )}
+        </div>
+      </div>
+    );
+
+    const mediaColumn = (
+      <div className="col-span-8 min-h-0 flex flex-col">
+        {mediaList.length === 1 && (
+          <MediaFrame media={mediaList[0]} dna={dna} preventSplit={preventSplit} className="h-full" />
+        )}
+        {bothPortrait && (
+          <div className="grid grid-cols-2 gap-5 h-full min-h-0">
+            {mediaList.map((m) => (
+              <MediaFrame
+                key={m.id}
+                media={m}
+                dna={dna}
+                preventSplit={preventSplit}
+                compactCaption
+                className="h-full"
+              />
+            ))}
+          </div>
+        )}
+        {hasTwoMixed && (
+          <div className="grid grid-cols-12 gap-5 h-full min-h-0">
+            <div className={mediaList[1].aspectRatio < 0.9 ? 'col-span-7 h-full min-h-0' : 'col-span-6 h-full min-h-0'}>
+              <MediaFrame
+                media={mediaList[0]}
+                dna={dna}
+                preventSplit={preventSplit}
+                compactCaption
+                className="h-full"
+              />
+            </div>
+            <div className={mediaList[1].aspectRatio < 0.9 ? 'col-span-5 h-full min-h-0' : 'col-span-6 h-full min-h-0'}>
+              <MediaFrame
+                media={mediaList[1]}
+                dna={dna}
+                preventSplit={preventSplit}
+                compactCaption
+                className="h-full"
+              />
+            </div>
+          </div>
+        )}
+        {mediaList.length === 0 && (
+          <div
+            className="w-full h-full flex items-center justify-center text-[13px]"
+            style={{
+              backgroundColor: dna.surfaceColor,
+              borderRadius: `${dna.borderRadius}px`,
+              border: `1px solid ${dna.borderColor}`,
+              color: dna.mutedColor,
+            }}
+          >
+            暂无可见图版
+          </div>
+        )}
+      </div>
+    );
 
     return (
       <article style={sheetStyle}>
@@ -1632,8 +1726,14 @@ export const BookSheetView: React.FC<BookSheetViewProps> = ({
                   </div>
                 )}
                 <h2
-                  className="mt-1.5 font-semibold tracking-tight leading-snug"
-                  style={{ fontFamily: dna.fontFamily, fontSize: '30px' }}
+                  className="mt-1.5"
+                  style={{
+                    fontFamily: dna.fontFamily,
+                    fontSize: sectionTitleSize,
+                    fontWeight: typo.headingWeight,
+                    lineHeight: typo.headingLineHeight,
+                    letterSpacing: typo.headingLetterSpacing,
+                  }}
                 >
                   {proj.title}
                 </h2>
@@ -1642,7 +1742,15 @@ export const BookSheetView: React.FC<BookSheetViewProps> = ({
                     {proj.subtitle}
                   </div>
                 )}
-                <p className="mt-4 text-[13px] leading-[1.8]" style={{ color: dna.textColor, opacity: 0.92 }}>
+                <p
+                  className="mt-4"
+                  style={{
+                    color: dna.textColor,
+                    opacity: 0.92,
+                    fontSize: bodyFontSize,
+                    lineHeight: typo.bodyLineHeight,
+                  }}
+                >
                   {proj.summary}
                 </p>
                 {proj.paragraphs[0] && (
@@ -1654,7 +1762,7 @@ export const BookSheetView: React.FC<BookSheetViewProps> = ({
 
               {mediaList.length > 0 && (
                 <div
-                  className={`flex-1 min-h-0 grid gap-5 print-avoid-break ${
+                  className={`flex-1 min-h-0 grid gap-5 ${preventSplit ? 'print-avoid-break' : ''} ${
                     bothPortrait
                       ? 'grid-cols-2'
                       : mediaList.length === 2
@@ -1663,141 +1771,24 @@ export const BookSheetView: React.FC<BookSheetViewProps> = ({
                   }`}
                 >
                   {mediaList.map((m) => (
-                    <MediaFrame
-                      key={m.id}
-                      media={m}
-                      dna={dna}
-                      inheritRadius={bindingSettings.inheritRadius}
-                      className="h-full"
-                    />
+                    <MediaFrame key={m.id} media={m} dna={dna} preventSplit={preventSplit} className="h-full" />
                   ))}
                 </div>
               )}
             </div>
           ) : (
-            /* 16:9 Split respecting original card/media proportions */
             <div className="grid grid-cols-12 gap-8 flex-1 min-h-0">
-              <div className="col-span-4 flex flex-col justify-between min-h-0">
-                <div>
-                  {metaParts.length > 0 && (
-                    <div className="text-[11px] font-mono tabular-nums" style={{ color: dna.accentColor }}>
-                      {metaParts.join(' · ')}
-                    </div>
-                  )}
-                  <h2
-                    className="mt-2 font-semibold tracking-tight leading-snug"
-                    style={{
-                      fontFamily: dna.fontFamily,
-                      fontSize: '25px',
-                      textWrap: 'balance',
-                    }}
-                  >
-                    {proj.title}
-                  </h2>
-                  {proj.subtitle && (
-                    <div className="mt-1 text-[12.5px]" style={{ color: dna.mutedColor }}>
-                      {proj.subtitle}
-                    </div>
-                  )}
-
-                  <div
-                    className="mt-4 pt-4 space-y-3"
-                    style={{ borderTop: `1px solid ${dna.borderColor}` }}
-                  >
-                    {proj.summary && (
-                      <p className="text-[12.5px] leading-[1.78]" style={{ color: dna.textColor, opacity: 0.92 }}>
-                        {proj.summary}
-                      </p>
-                    )}
-                    {proj.paragraphs[0] && (
-                      <p className="text-[12px] leading-[1.75]" style={{ color: dna.mutedColor }}>
-                        {proj.paragraphs[0]}
-                      </p>
-                    )}
-                  </div>
-                </div>
-
-                <div className="pt-3 space-y-1.5">
-                  {proj.tags.length > 0 && (
-                    <div className="text-[11px]" style={{ color: dna.mutedColor }}>
-                      {proj.tags.join(' · ')}
-                    </div>
-                  )}
-                  {safeUrl && (
-                    <a
-                      href={safeUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 text-[11px] font-mono hover:underline"
-                      style={{ color: dna.accentColor }}
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      <span className="truncate max-w-[260px]">{safeUrl.replace(/^https?:\/\//, '')}</span>
-                      <ExternalLink className="w-2.5 h-2.5 shrink-0" />
-                    </a>
-                  )}
-                </div>
-              </div>
-
-              <div className="col-span-8 min-h-0 flex flex-col">
-                {mediaList.length === 1 && (
-                  <MediaFrame
-                    media={mediaList[0]}
-                    dna={dna}
-                    inheritRadius={bindingSettings.inheritRadius}
-                    className="h-full"
-                  />
-                )}
-                {bothPortrait && (
-                  <div className="grid grid-cols-2 gap-5 h-full min-h-0">
-                    {mediaList.map((m) => (
-                      <MediaFrame
-                        key={m.id}
-                        media={m}
-                        dna={dna}
-                        inheritRadius={bindingSettings.inheritRadius}
-                        compactCaption
-                        className="h-full"
-                      />
-                    ))}
-                  </div>
-                )}
-                {hasTwoMixed && (
-                  <div className="grid grid-cols-12 gap-5 h-full min-h-0">
-                    <div className={mediaList[1].aspectRatio < 0.9 ? 'col-span-7 h-full min-h-0' : 'col-span-6 h-full min-h-0'}>
-                      <MediaFrame
-                        media={mediaList[0]}
-                        dna={dna}
-                        inheritRadius={bindingSettings.inheritRadius}
-                        compactCaption
-                        className="h-full"
-                      />
-                    </div>
-                    <div className={mediaList[1].aspectRatio < 0.9 ? 'col-span-5 h-full min-h-0' : 'col-span-6 h-full min-h-0'}>
-                      <MediaFrame
-                        media={mediaList[1]}
-                        dna={dna}
-                        inheritRadius={bindingSettings.inheritRadius}
-                        compactCaption
-                        className="h-full"
-                      />
-                    </div>
-                  </div>
-                )}
-                {mediaList.length === 0 && (
-                  <div
-                    className="w-full h-full flex items-center justify-center text-[13px]"
-                    style={{
-                      backgroundColor: dna.surfaceColor,
-                      borderRadius: `${dna.borderRadius}px`,
-                      border: `1px solid ${dna.borderColor}`,
-                      color: dna.mutedColor,
-                    }}
-                  >
-                    暂无可见图版
-                  </div>
-                )}
-              </div>
+              {mediaOnLeft ? (
+                <>
+                  {mediaColumn}
+                  {textColumn}
+                </>
+              ) : (
+                <>
+                  {textColumn}
+                  {mediaColumn}
+                </>
+              )}
             </div>
           )}
         </div>
@@ -1805,10 +1796,10 @@ export const BookSheetView: React.FC<BookSheetViewProps> = ({
     );
   }
 
-  // 8. PROJECT CONTINUATION PLATE SHEET (图版续页 — Automatic anti-clipping overflow sheet)
+  // 8. PROJECT CONTINUATION PLATE SHEET (Preserves exact project section background & radius)
   if (sheet.kind === 'project-plate' && sheet.project) {
     const plates = sheet.plateMedia || [];
-    const hasPortrait = plates.some((m) => m.aspectRatio < 0.9);
+    const hasPortrait = bindingSettings.pairPortraitImages && plates.some((m) => m.aspectRatio < 0.9);
     const twoCols = plates.length >= 2 && (!isA4 || hasPortrait);
 
     return (
@@ -1837,22 +1828,12 @@ export const BookSheetView: React.FC<BookSheetViewProps> = ({
           </div>
 
           <div
-            className={`flex-1 min-h-0 grid gap-5 print-avoid-break ${
-              twoCols
-                ? 'grid-cols-2'
-                : plates.length === 2
-                  ? 'grid-rows-2 grid-cols-1'
-                  : 'grid-cols-1'
+            className={`flex-1 min-h-0 grid gap-5 ${preventSplit ? 'print-avoid-break' : ''} ${
+              twoCols ? 'grid-cols-2' : plates.length === 2 ? 'grid-rows-2 grid-cols-1' : 'grid-cols-1'
             }`}
           >
             {plates.map((m) => (
-              <MediaFrame
-                key={m.id}
-                media={m}
-                dna={dna}
-                inheritRadius={bindingSettings.inheritRadius}
-                className="h-full"
-              />
+              <MediaFrame key={m.id} media={m} dna={dna} preventSplit={preventSplit} className="h-full" />
             ))}
           </div>
         </div>
@@ -1860,7 +1841,7 @@ export const BookSheetView: React.FC<BookSheetViewProps> = ({
     );
   }
 
-  // 9. COLOPHON (封底联络 + 纯 SVG 矢量二维码)
+  // 9. COLOPHON (封底联络 + 纯 SVG 矢量二维码 — Inherits exact site DNA)
   const { colophon } = snapshot;
   const qrTarget = colophon.website || snapshot.url || 'https://example.com';
 
@@ -1878,8 +1859,12 @@ export const BookSheetView: React.FC<BookSheetViewProps> = ({
             Colophon & Contact
           </div>
           <h2
-            className="mt-2 font-semibold tracking-tight"
-            style={{ fontFamily: dna.fontFamily, fontSize: isA4 ? '36px' : '32px' }}
+            className="mt-2"
+            style={{
+              fontFamily: dna.fontFamily,
+              fontSize: sectionTitleSize,
+              fontWeight: typo.headingWeight,
+            }}
           >
             {snapshot.authorName}
           </h2>
@@ -1890,9 +1875,7 @@ export const BookSheetView: React.FC<BookSheetViewProps> = ({
           )}
         </div>
 
-        <div
-          className={`grid gap-10 items-end ${isA4 ? 'grid-cols-1' : 'grid-cols-12'}`}
-        >
+        <div className={`grid gap-10 items-end ${isA4 ? 'grid-cols-1' : 'grid-cols-12'}`}>
           <div className={`${isA4 ? '' : 'col-span-7'} space-y-5`}>
             <div
               className="grid grid-cols-2 gap-x-8 gap-y-4 py-5"
@@ -1972,6 +1955,7 @@ export const BookSheetView: React.FC<BookSheetViewProps> = ({
               backgroundColor: dna.surfaceColor,
               borderRadius: `${dna.borderRadius}px`,
               border: `1px solid ${dna.borderColor}`,
+              boxShadow: dna.cardShadow,
             }}
           >
             <div

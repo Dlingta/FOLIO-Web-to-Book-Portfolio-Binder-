@@ -5,16 +5,13 @@ import {
   Eye,
   EyeOff,
   Info,
-  Lock,
   Plus,
   Star,
-  Unlock,
 } from 'lucide-react';
 import {
   BookDocument,
   Chapter,
   GlobalBindingSettings,
-  PaperOverride,
   PreflightIssue,
   PrintOnlyPage,
   ProjectItem,
@@ -111,7 +108,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
           src: trimmed,
           alt: `${proj.title} 补充图版`,
           aspectRatio: 1.5,
-          borderRadius: dna.borderRadius,
+          borderRadius: proj.sectionStyle?.borderRadius ?? dna.borderRadius,
           isHero: proj.media.length === 0,
         },
       ],
@@ -144,7 +141,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                 : 'text-[#6E6B64] hover:text-[#1A1917]'
             }`}
           >
-            装帧设定
+            原站与微调
           </button>
           <button
             type="button"
@@ -161,14 +158,16 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
       </div>
 
       <div className="flex-1 overflow-y-auto studio-scroll p-4 space-y-5">
-        {/* TAB 1: CURRENT PAGE MICRO-CONTROLS */}
+        {/* TAB 1: CURRENT PAGE CONTENT & PDF MICRO-FIT */}
         {activeTab === 'page' && (
           <>
             {selected.type === 'cover' && (
               <div className="space-y-3.5">
                 <div className="pb-2 border-b border-[#E2E0DA]">
                   <h3 className="text-[12.5px] font-semibold text-[#1A1917]">封面信息微调</h3>
-                  <p className="text-[11px] text-[#6E6B64] mt-0.5">保留原站视觉语言，微调纸面主副题</p>
+                  <p className="text-[11px] text-[#6E6B64] mt-0.5">
+                    底色、字体与对齐规则完全复制自原网页首屏
+                  </p>
                 </div>
                 <div>
                   <label className={labelCls}>作品集主标题</label>
@@ -211,7 +210,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
               <div className="space-y-3.5">
                 <div className="pb-2 border-b border-[#E2E0DA]">
                   <h3 className="text-[12.5px] font-semibold text-[#1A1917]">关于与理念页</h3>
-                  <p className="text-[11px] text-[#6E6B64] mt-0.5">每行分段将自动映射为纸面自然段落</p>
+                  <p className="text-[11px] text-[#6E6B64] mt-0.5">直接沿用原站关于区配色与行高</p>
                 </div>
                 <div>
                   <label className={labelCls}>页面主标题</label>
@@ -253,11 +252,11 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                 <div className="pb-2 border-b border-[#E2E0DA]">
                   <h3 className="text-[12.5px] font-semibold text-[#1A1917]">总目录自动索引</h3>
                   <p className="text-[11px] text-[#6E6B64] mt-0.5">
-                    目录页码与结构实时联动，继承原站字体与强调色，无需手动校对页码。
+                    自动继承原网页底色、字色、强调色与主字体，实时同步全书页码。
                   </p>
                 </div>
                 <div className="text-[12px] text-[#57544D] leading-relaxed bg-[#F2F1EE] p-3 rounded">
-                  在左侧大纲中调整章节顺序、隐藏特定项目或切换画幅（16:9 / A4）后，总目录页码会自动重新计算并保持 100% 同步。
+                  在左侧大纲调整章节顺序、隐藏项目或切换 16:9 / A4 画幅后，总目录页码会立即自动更新。
                 </div>
               </div>
             )}
@@ -266,7 +265,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
               <div className="space-y-3.5">
                 <div className="pb-2 border-b border-[#E2E0DA]">
                   <h3 className="text-[12.5px] font-semibold text-[#1A1917]">章节扉页设定</h3>
-                  <p className="text-[11px] text-[#6E6B64] mt-0.5">高留白章节分隔页，建立全书阅读节奏</p>
+                  <p className="text-[11px] text-[#6E6B64] mt-0.5">自动沿用原站配色与字体气质</p>
                 </div>
                 <div>
                   <label className={labelCls}>章节中文名称</label>
@@ -307,30 +306,52 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                 <div className="pb-2 border-b border-[#E2E0DA]">
                   <h3 className="text-[12.5px] font-semibold text-[#1A1917]">项目纸面微调</h3>
                   <p className="text-[11px] text-[#6E6B64] mt-0.5">
-                    克制微创适配，保持原站气质不走形
+                    完整保留本区块原网页底色、圆角与字色
                   </p>
                 </div>
 
-                {/* Layout mode atomic switch */}
+                {/* Per-section copied style preview */}
+                {selectedProject.sectionStyle && (
+                  <div className="p-2.5 bg-white border border-[#E2E0DA] rounded flex items-center justify-between text-[11px]">
+                    <span className="text-[#6E6B64]">本区块复制原色</span>
+                    <div className="flex items-center gap-1.5 font-mono">
+                      <span
+                        title={`区块底色 ${selectedProject.sectionStyle.bgColor}`}
+                        className="w-4 h-4 rounded-xs border border-black/15"
+                        style={{ backgroundColor: selectedProject.sectionStyle.bgColor || dna.bgColor }}
+                      />
+                      <span
+                        title={`区块字色 ${selectedProject.sectionStyle.textColor}`}
+                        className="w-4 h-4 rounded-xs border border-black/15"
+                        style={{ backgroundColor: selectedProject.sectionStyle.textColor || dna.textColor }}
+                      />
+                      <span className="text-[#1A1917] ml-1">
+                        R{selectedProject.sectionStyle.borderRadius ?? dna.borderRadius}px
+                      </span>
+                    </div>
+                  </div>
+                )}
+
+                {/* PDF-only layout fit mode */}
                 <div>
-                  <label className={labelCls}>局部版式适配模式</label>
+                  <label className={labelCls}>PDF 分页适配方式</label>
                   <div className="space-y-1.5">
                     {(
                       [
                         {
                           mode: 'original-flow',
-                          title: '尊重原比例流式',
-                          desc: '保留原图纵横比与竖图成对并置',
+                          title: '遵循原网页比例与排布',
+                          desc: '按原站左右/多列几何直出，竖图防悬空',
                         },
                         {
                           mode: 'hero-bleed',
                           title: '首图满出血装裱',
-                          desc: '主视觉满幅出血，辅以简洁注记',
+                          desc: '适合超宽主图或视觉画廊页面',
                         },
                         {
                           mode: 'equal-height-grid',
                           title: '多图等高并置（防腰斩）',
-                          desc: '锁定等高横排，适合系列作品对照',
+                          desc: '防止多图跨页裁切，适合系列对照',
                         },
                       ] as Array<{ mode: ProjectLayoutMode; title: string; desc: string }>
                     ).map((opt) => {
@@ -362,7 +383,6 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                   </div>
                 </div>
 
-                {/* Chapter assignment */}
                 <div>
                   <label className={labelCls}>归属章节</label>
                   <select
@@ -380,7 +400,6 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                   </select>
                 </div>
 
-                {/* Metadata fields */}
                 <div className="space-y-2.5 pt-2 border-t border-[#E2E0DA]">
                   <div>
                     <label className={labelCls}>项目标题</label>
@@ -393,7 +412,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                     />
                   </div>
                   <div>
-                    <label className={labelCls}>英文副标题</label>
+                    <label className={labelCls}>副标题</label>
                     <input
                       className={inputCls}
                       value={selectedProject.subtitle || ''}
@@ -422,7 +441,6 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                         onChange={(e) =>
                           onUpdateProject(selectedProject.id, { scale: e.target.value })
                         }
-                        placeholder="上海 · 320m²"
                       />
                     </div>
                   </div>
@@ -437,7 +455,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                     />
                   </div>
                   <div>
-                    <label className={labelCls}>项目概述（Summary）</label>
+                    <label className={labelCls}>项目概述</label>
                     <textarea
                       rows={4}
                       className={inputCls}
@@ -448,7 +466,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                     />
                   </div>
                   <div>
-                    <label className={labelCls}>补充说明段落</label>
+                    <label className={labelCls}>补充段落</label>
                     <textarea
                       rows={3}
                       className={inputCls}
@@ -472,7 +490,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                       图版筛选与主视觉 ({selectedProject.media.filter((m) => !m.hidden).length}/
                       {selectedProject.media.length})
                     </label>
-                    <span className="text-[10px] text-[#85827A]">点击星标设为主图</span>
+                    <span className="text-[10px] text-[#85827A]">星标设为主图</span>
                   </div>
 
                   <div className="space-y-2">
@@ -504,7 +522,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                               {m.alt}
                             </div>
                             <div className="text-[10px] font-mono tabular-nums text-[#85827A]">
-                              {m.type === 'video' ? '动态定格' : `比例 ${m.aspectRatio.toFixed(2)}`}
+                              {m.type === 'video' ? '视频静帧' : `比例 ${m.aspectRatio.toFixed(2)}`}
                               {m.isHero ? ' · 主图' : ''}
                             </div>
                           </div>
@@ -523,7 +541,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                           <button
                             type="button"
                             onClick={() => handleToggleMediaHidden(selectedProject, m.id)}
-                            title={m.hidden ? '显示此图版' : '隐藏此多余装饰图'}
+                            title={m.hidden ? '显示此图版' : '隐藏多余装饰图'}
                             className="p-1 rounded text-[#6E6B64] hover:text-[#1A1917]"
                           >
                             {m.hidden ? (
@@ -537,7 +555,6 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                     })}
                   </div>
 
-                  {/* Quick add image URL */}
                   <div className="mt-2.5 flex gap-1.5">
                     <input
                       className={inputCls}
@@ -562,7 +579,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
               <div className="space-y-3.5">
                 <div className="pb-2 border-b border-[#E2E0DA]">
                   <h3 className="text-[12.5px] font-semibold text-[#1A1917]">纸面专属页编辑</h3>
-                  <p className="text-[11px] text-[#6E6B64] mt-0.5">仅在纸质/PDF 版本出现的补充内容</p>
+                  <p className="text-[11px] text-[#6E6B64] mt-0.5">自动沿用原站颜色与字体</p>
                 </div>
                 <div>
                   <label className={labelCls}>页面标题</label>
@@ -620,7 +637,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
               <div className="space-y-3.5">
                 <div className="pb-2 border-b border-[#E2E0DA]">
                   <h3 className="text-[12.5px] font-semibold text-[#1A1917]">封底联络与矢量二维码</h3>
-                  <p className="text-[11px] text-[#6E6B64] mt-0.5">修改网址后二维码将实时矢量重绘</p>
+                  <p className="text-[11px] text-[#6E6B64] mt-0.5">修改网址后二维码将实时重绘</p>
                 </div>
                 <div>
                   <label className={labelCls}>原站网址（用于生成二维码）</label>
@@ -640,7 +657,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                   />
                 </div>
                 <div>
-                  <label className={labelCls}>所在城市 / 工作室地址</label>
+                  <label className={labelCls}>所在城市 / 地址</label>
                   <input
                     className={inputCls}
                     value={snapshot.colophon.location}
@@ -661,24 +678,22 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
           </>
         )}
 
-        {/* TAB 2: GLOBAL BINDING & DESIGN DNA */}
+        {/* TAB 2: FAITHFUL ORIGINAL SITE DNA (READ-ONLY) + PDF-ONLY ADJUSTMENTS */}
         {activeTab === 'dna' && (
           <div className="space-y-5">
             <div>
-              <div className="flex items-center justify-between mb-2.5">
-                <h3 className="text-[12.5px] font-semibold text-[#1A1917]">原站 Design DNA</h3>
-                <span className="text-[11px] font-mono text-[#6E6B64]">
-                  {dna.themeMode === 'dark' ? '深色原站' : '浅色原站'}
-                </span>
-              </div>
+              <h3 className="text-[12.5px] font-semibold text-[#1A1917]">原站直出样式（100% 遵循原网页）</h3>
+              <p className="text-[11px] text-[#6E6B64] mt-0.5 leading-relaxed">
+                以下色彩、字体与排版规则均直接复制自原网站，不提供深浅皮肤覆盖。
+              </p>
 
-              <div className="grid grid-cols-3 gap-2 p-2.5 bg-white border border-[#E2E0DA] rounded">
+              <div className="mt-3 grid grid-cols-3 gap-2 p-2.5 bg-white border border-[#E2E0DA] rounded">
                 <div>
                   <div
                     className="h-6 rounded-xs border border-black/10"
                     style={{ backgroundColor: dna.bgColor }}
                   />
-                  <div className="mt-1 text-[10px] text-[#6E6B64]">底色</div>
+                  <div className="mt-1 text-[10px] text-[#6E6B64]">原站底色</div>
                   <div className="text-[10px] font-mono text-[#1A1917]">{dna.bgColor}</div>
                 </div>
                 <div>
@@ -686,7 +701,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                     className="h-6 rounded-xs border border-black/10"
                     style={{ backgroundColor: dna.textColor }}
                   />
-                  <div className="mt-1 text-[10px] text-[#6E6B64]">主字色</div>
+                  <div className="mt-1 text-[10px] text-[#6E6B64]">原站字色</div>
                   <div className="text-[10px] font-mono text-[#1A1917]">{dna.textColor}</div>
                 </div>
                 <div>
@@ -694,124 +709,106 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                     className="h-6 rounded-xs border border-black/10"
                     style={{ backgroundColor: dna.accentColor }}
                   />
-                  <div className="mt-1 text-[10px] text-[#6E6B64]">强调色</div>
+                  <div className="mt-1 text-[10px] text-[#6E6B64]">原站强调色</div>
                   <div className="text-[10px] font-mono text-[#1A1917]">{dna.accentColor}</div>
                 </div>
               </div>
 
               <div className="mt-2.5 p-2.5 bg-white border border-[#E2E0DA] rounded space-y-1.5 text-[11px]">
                 <div className="flex justify-between gap-2">
-                  <span className="text-[#6E6B64] shrink-0">原站圆角</span>
-                  <span className="font-mono tabular-nums text-[#1A1917]">{dna.borderRadius}px</span>
-                </div>
-                <div className="flex justify-between gap-2">
-                  <span className="text-[#6E6B64] shrink-0">提取字体</span>
+                  <span className="text-[#6E6B64] shrink-0">标题字体</span>
                   <span className="font-mono text-[#1A1917] truncate" title={dna.fontFamily}>
                     {dna.fontFamily.split(',')[0].replace(/["']/g, '')}
                   </span>
                 </div>
-              </div>
-            </div>
-
-            {/* Lock Toggle */}
-            <div className="pt-3 border-t border-[#E2E0DA]">
-              <button
-                type="button"
-                onClick={() =>
-                  onUpdateBinding({ followOriginalDNA: !bindingSettings.followOriginalDNA })
-                }
-                className={`w-full flex items-center justify-between px-3 py-2.5 rounded border text-left transition-colors ${
-                  bindingSettings.followOriginalDNA
-                    ? 'bg-[#1A1917] text-[#FAF9F7] border-[#1A1917]'
-                    : 'bg-white text-[#1A1917] border-[#DCDAD3] hover:bg-[#F2F1EE]'
-                }`}
-              >
-                <div>
-                  <div className="text-[12px] font-medium">100% 跟随原站 DNA</div>
-                  <div
-                    className={`text-[10.5px] mt-0.5 ${
-                      bindingSettings.followOriginalDNA ? 'text-[#C8C5BC]' : 'text-[#6E6B64]'
-                    }`}
-                  >
-                    {bindingSettings.followOriginalDNA
-                      ? '已锁定，绝对保留原站色彩与圆角'
-                      : '已解锁，允许轻度纸基与圆角微调'}
-                  </div>
+                <div className="flex justify-between gap-2">
+                  <span className="text-[#6E6B64] shrink-0">正文字体</span>
+                  <span className="font-mono text-[#1A1917] truncate" title={dna.bodyFontFamily}>
+                    {dna.bodyFontFamily.split(',')[0].replace(/["']/g, '')}
+                  </span>
                 </div>
-                {bindingSettings.followOriginalDNA ? (
-                  <Lock className="w-4 h-4 shrink-0" />
-                ) : (
-                  <Unlock className="w-4 h-4 shrink-0" />
+                <div className="flex justify-between gap-2">
+                  <span className="text-[#6E6B64] shrink-0">字重 / 行高</span>
+                  <span className="font-mono tabular-nums text-[#1A1917]">
+                    {dna.typography.headingWeight} · LH {dna.typography.bodyLineHeight}
+                  </span>
+                </div>
+                <div className="flex justify-between gap-2">
+                  <span className="text-[#6E6B64] shrink-0">原站圆角 / 对齐</span>
+                  <span className="font-mono tabular-nums text-[#1A1917]">
+                    {dna.borderRadius}px · {dna.typography.textAlign === 'center' ? '居中' : '左对齐'}
+                  </span>
+                </div>
+                {dna.fontStylesheets.length > 0 && (
+                  <div className="flex justify-between gap-2">
+                    <span className="text-[#6E6B64] shrink-0">Web 字体表</span>
+                    <span className="font-mono tabular-nums text-[#2F6B48]">
+                      已加载 {dna.fontStylesheets.length} 份
+                    </span>
+                  </div>
                 )}
-              </button>
+              </div>
             </div>
 
-            {/* Overrides when unlocked */}
-            {!bindingSettings.followOriginalDNA && (
-              <div className="space-y-4 pt-1">
-                <div>
-                  <label className={labelCls}>纸基深浅覆盖</label>
-                  <div className="grid grid-cols-2 gap-1.5">
-                    {(
-                      [
-                        { id: 'original', label: '跟随原站' },
-                        { id: 'warm-paper', label: '暖宣纸白' },
-                        { id: 'pure-white', label: '画册纯白' },
-                        { id: 'obsidian', label: '暗炭黑底' },
-                      ] as Array<{ id: PaperOverride; label: string }>
-                    ).map((opt) => (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        onClick={() => onUpdateBinding({ paperOverride: opt.id })}
-                        className={`py-1.5 px-2 text-[11.5px] rounded border transition-colors ${
-                          bindingSettings.paperOverride === opt.id
-                            ? 'bg-[#1A1917] text-white border-[#1A1917]'
-                            : 'bg-white text-[#1A1917] border-[#DCDAD3] hover:bg-[#F2F1EE]'
-                        }`}
-                      >
-                        {opt.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div>
-                  <div className="flex items-center justify-between mb-1.5">
-                    <label className="text-[11px] font-medium text-[#6E6B64]">继承原站圆角</label>
-                    <input
-                      type="checkbox"
-                      checked={bindingSettings.inheritRadius}
-                      onChange={(e) =>
-                        onUpdateBinding({ inheritRadius: e.target.checked })
-                      }
-                      className="accent-[#1A1917]"
-                    />
-                  </div>
-                  {!bindingSettings.inheritRadius && (
-                    <div className="flex items-center gap-2">
-                      <input
-                        type="range"
-                        min={0}
-                        max={24}
-                        value={bindingSettings.radiusOverride}
-                        onChange={(e) =>
-                          onUpdateBinding({ radiusOverride: Number(e.target.value) })
-                        }
-                        className="flex-1 accent-[#1A1917]"
-                      />
-                      <span className="text-[11px] font-mono tabular-nums w-9 text-right">
-                        {bindingSettings.radiusOverride}px
-                      </span>
-                    </div>
-                  )}
-                </div>
-              </div>
-            )}
-
-            {/* Editorial Chrome Switches */}
+            {/* Strictly PDF-reading adjustments */}
             <div className="pt-3 border-t border-[#E2E0DA] space-y-2.5">
-              <div className="text-[11px] font-semibold text-[#1A1917]">书页秩序与装帧开关</div>
+              <div>
+                <div className="text-[12px] font-semibold text-[#1A1917]">仅限 PDF 阅读的微创修复</div>
+                <p className="text-[10.5px] text-[#6E6B64] mt-0.5">
+                  仅解决网页转纸质/PDF 时的分页与比例冲突
+                </p>
+              </div>
+
+              <label className="flex items-start justify-between gap-3 text-[12px] text-[#1A1917] cursor-pointer py-1">
+                <div>
+                  <div>防图片与卡片跨页腰斩</div>
+                  <div className="text-[10.5px] text-[#6E6B64] mt-0.5">
+                    锁定 break-inside: avoid 完整保护图版
+                  </div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={bindingSettings.preventMediaSplit}
+                  onChange={(e) =>
+                    onUpdateBinding({ preventMediaSplit: e.target.checked })
+                  }
+                  className="accent-[#1A1917] mt-1 shrink-0"
+                />
+              </label>
+
+              <label className="flex items-start justify-between gap-3 text-[12px] text-[#1A1917] cursor-pointer py-1">
+                <div>
+                  <div>竖图自动成对并置</div>
+                  <div className="text-[10.5px] text-[#6E6B64] mt-0.5">
+                    避免单张竖向图片在横版 PDF 中孤立悬空
+                  </div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={bindingSettings.pairPortraitImages}
+                  onChange={(e) =>
+                    onUpdateBinding({ pairPortraitImages: e.target.checked })
+                  }
+                  className="accent-[#1A1917] mt-1 shrink-0"
+                />
+              </label>
+
+              <label className="flex items-start justify-between gap-3 text-[12px] text-[#1A1917] cursor-pointer py-1">
+                <div>
+                  <div>新项目另起一页</div>
+                  <div className="text-[10.5px] text-[#6E6B64] mt-0.5">
+                    关闭后可将连续单图小项目自动并页排布
+                  </div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={bindingSettings.forceProjectPageBreak}
+                  onChange={(e) =>
+                    onUpdateBinding({ forceProjectPageBreak: e.target.checked })
+                  }
+                  className="accent-[#1A1917] mt-1 shrink-0"
+                />
+              </label>
 
               <label className="flex items-center justify-between text-[12px] text-[#1A1917] cursor-pointer py-1">
                 <span>显示书眉（站点名与章节）</span>
@@ -836,24 +833,21 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                   className="accent-[#1A1917]"
                 />
               </label>
-
-              <label className="flex items-start justify-between gap-3 text-[12px] text-[#1A1917] cursor-pointer py-1">
-                <div>
-                  <div>新项目强制另起一页</div>
-                  <div className="text-[10.5px] text-[#6E6B64] mt-0.5">
-                    关闭后可将连续单图小项目自动并页排布
-                  </div>
-                </div>
-                <input
-                  type="checkbox"
-                  checked={bindingSettings.forceProjectPageBreak}
-                  onChange={(e) =>
-                    onUpdateBinding({ forceProjectPageBreak: e.target.checked })
-                  }
-                  className="accent-[#1A1917] mt-1 shrink-0"
-                />
-              </label>
             </div>
+
+            {/* Automatic PDF adjustments log captured from original site */}
+            {snapshot.printAdjustments.length > 0 && (
+              <div className="pt-3 border-t border-[#E2E0DA] space-y-2">
+                <div className="text-[11px] font-semibold text-[#1A1917]">本次捕获已自动完成的 PDF 适配</div>
+                <ul className="space-y-1.5 text-[11px] text-[#5C5952] leading-relaxed">
+                  {snapshot.printAdjustments.map((item, idx) => (
+                    <li key={idx} className="bg-white border border-[#E2E0DA] rounded px-2.5 py-1.5">
+                      {item}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
           </div>
         )}
 
@@ -875,7 +869,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                 <div>
                   <div className="text-[12px] font-medium text-[#1A1917]">可直接导出矢量 PDF</div>
                   <div className="text-[11px] text-[#6E6B64] mt-1 leading-relaxed">
-                    所有页面均无跨页腰斩风险，图片资源完整，色彩与字体已锁定为原生打印输出。
+                    所有页面均沿用原站配色与字体，无跨页腰斩风险，文字与链接均可直接复制与点击。
                   </div>
                 </div>
               </div>
